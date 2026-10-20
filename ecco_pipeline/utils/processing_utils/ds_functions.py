@@ -13,6 +13,19 @@ class FuncNotFound(Exception):
     """Raise for processing func not found"""
 
 
+class PretransformationError(Exception):
+    """
+    A pre-transformation could not do its job and the transformation must not proceed.
+
+    `PretransformationFuncs.call_function` logs and swallows every other exception, which is
+    the right default for the QC maskers: a mask that fails leaves the data unmasked, which is
+    conservative. It is the wrong default for a function that *applies* a correction, where
+    swallowing the error emits uncorrected values labelled as corrected. Raising this type
+    instead propagates to `transform`, which records the (grid, field) as failed so
+    `need_to_update` retries it on the next run.
+    """
+
+
 class PreprocessingFuncs:
     """
     Preprocessing functions, used for handling opening irregular files
@@ -76,6 +89,10 @@ class PretransformationFuncs:
         if func:
             try:
                 ds = func(ds)
+            except PretransformationError:
+                # The function says its failure invalidates the output; let it through so
+                # `transform` can fail the (grid, field) instead of writing wrong values.
+                raise
             except Exception as e:
                 logger.exception(f"Error running {function_name}. {e}")
         else:
@@ -372,11 +389,97 @@ class PretransformationFuncs:
         ds["ssha"] = ds["ssha"].where(ds["nasa_flag"] == 0)
         return ds
 
+    def NASA_SSH_apply_dac_merra2_ib(self, ds: xr.Dataset) -> xr.Dataset:
+        """
+        Replace the producer's atmospheric correction with a MERRA2-derived inverse barometer:
+        `ssha_out = ssha - dac + ib_merra2`, for both `ssha` and `ssha_smoothed`.
+
+        Supersedes `NASA_SSH_apply_dac_ibc`, which used the producer's `inv_bar_cor`. Two
+        reasons, both in `docs/adr/0003-merra2-inverse-barometer.md`:
+
+        - `inv_bar_cor` is not consistent across the Jason-3 to Sentinel-6a reference-mission
+          handover. `mean(dac - inv_bar_cor)` steps by +0.926 +- 0.082 mm at NASA-SSH cycle
+          1088 (2022-03-28), measured on the producer's own two fields. `dac` is consistent,
+          so the step enters any series built on `inv_bar_cor`.
+        - The forthcoming high-latitude collections carry `dac` but no `inv_bar_cor`.
+
+        `inv_bar_cor` is deliberately not read, even when present.
+
+        Idempotency: pre_transformations mutate `ds` in place, the same `ds` is reused across
+        grids (llc90 then llc270), and this function is listed on both fields, so it can be
+        invoked several times for one granule. The guard attribute makes the correction apply
+        exactly once, and also avoids repeating the MERRA2 read and the nearest-cell query.
+
+        Raises `PretransformationError` when MERRA2 cannot cover the granule's times, rather
+        than falling back to `inv_bar_cor` or to `dac` alone. Either fallback would put a
+        differently-corrected span into the middle of the record; failing instead gets the
+        granule retried once MERRA2 extends.
+        """
+        if ds.attrs.get("_merra2_ib_applied"):
+            return ds
+
+        from utils.processing_utils import merra2_ib
+
+        missing = [v for v in ("dac", "time", "latitude", "longitude") if v not in ds]
+        if missing:
+            raise PretransformationError(
+                f"cannot build a MERRA2 IB: {', '.join(missing)} missing from the granule"
+            )
+        if ds["time"].values.size == 0:
+            return ds
+
+        try:
+            ib, provenance = merra2_ib.inverse_barometer_at(
+                ds["latitude"].values,
+                ds["longitude"].values,
+                ds["time"].values,
+            )
+        except merra2_ib.MERRA2UnavailableError as e:
+            raise PretransformationError(str(e)) from e
+
+        # The IB is finite wherever MERRA2 covers the sample, so it adds no NaN of its own;
+        # a NaN here means the granule's own lat/lon/time was already unusable.
+        ds["inv_bar_cor_merra2"] = xr.DataArray(
+            ib,
+            dims=ds["dac"].dims,
+            attrs={
+                "long_name": "inverse barometric correction derived from MERRA2 sea level pressure",
+                "units": "m",
+                "comment": (
+                    "-(P - P_ref)/(rho g) from hourly MERRA2 SLP on llc90 with the solar air "
+                    "tide removed from the field before sampling; nearest llc90 cell, linear "
+                    "in time to each sample's own timestamp. P_ref is the ocean-area-weighted "
+                    "mean of the filtered field."
+                ),
+            },
+        )
+        for field in ("ssha", "ssha_smoothed"):
+            if field in ds:
+                ds[field] = ds[field] - ds["dac"] + ds["inv_bar_cor_merra2"]
+
+        ds.attrs["_merra2_ib_applied"] = 1
+        ds.attrs["atmospheric_correction"] = "ssha - dac + inv_bar_cor_merra2"
+        for k, v in provenance.items():
+            ds.attrs[k] = v
+        logger.info(
+            "applied MERRA2 IB from %s: %d samples, %.2f to %.2f mm",
+            provenance.get("merra2_source_files", "?"),
+            int(np.isfinite(ib).sum()),
+            np.nanmin(ib) * 1000.0,
+            np.nanmax(ib) * 1000.0,
+        )
+        return ds
+
     def NASA_SSH_apply_dac_ibc(self, ds: xr.Dataset) -> xr.Dataset:
         """
         Apply the dynamic atmospheric correction (dac) and inverse barometric
         correction (inv_bar_cor) to the along-track SSHA fields: subtract dac and add
         inv_bar_cor, for both `ssha` and `ssha_smoothed`.
+
+        Superseded by `NASA_SSH_apply_dac_merra2_ib`, because `inv_bar_cor` carries a
+        +0.926 mm step at the Jason-3 to Sentinel-6a handover (NASA-SSH cycle 1088) and the
+        high-latitude collections do not ship it at all. Kept so the two corrections can still
+        be compared against each other.
 
         dac and inv_bar_cor are (time,) with no fill/NaN wherever the SSHA fields are
         valid, so the correction introduces no new NaN.

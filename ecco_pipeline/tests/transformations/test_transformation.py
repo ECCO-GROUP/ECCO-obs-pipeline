@@ -604,5 +604,117 @@ class TransformWorkerPurityTestCase(unittest.TestCase):
         self.assertIn("bad grid", res.error_message)
 
 
+class PretransformationFailureTestCase(unittest.TestCase):
+    """
+    A pre-transformation that raises PretransformationError must fail the field.
+
+    This is what makes an *applied* correction mandatory rather than best-effort. Every other
+    pre-transformation exception is logged and ignored, which is right for a QC masker (data
+    stays unmasked) and wrong for one that applies a correction: ignoring it writes values
+    missing a correction the config says they carry. Failing instead leaves success_b=False,
+    and need_to_update() retries the granule on the next run.
+    """
+
+    def setUp(self):
+        grid_transformation._grid_ds_cache.clear()
+
+    def get_config(self, pre):
+        return {
+            "ds_name": "TEST_ALONGTRACK",
+            "start": "20200101T00:00:00Z",
+            "end": "20201231T00:00:00Z",
+            "data_time_scale": "daily",
+            "source_type": "along_track",
+            "mapping_operation": "nanmean",
+            "allow_nearest_neighbor": False,
+            "fields": [
+                {
+                    "name": "ssha",
+                    "long_name": "ssha",
+                    "standard_name": "ssha",
+                    "units": "m",
+                    "pre_transformations": pre,
+                    "post_transformations": [],
+                }
+            ],
+            "original_dataset_title": "T",
+            "original_dataset_short_name": "T",
+            "original_dataset_url": "https://example.com",
+            "original_dataset_reference": "R",
+            "original_dataset_doi": "10.1234/t",
+            "t_version": 1.0,
+            "a_version": 1.0,
+            "notes": "",
+        }
+
+    def make_ds(self):
+        n = 50
+        return xr.Dataset(
+            {
+                "ssha": ("time", np.linspace(0.0, 0.2, n)),
+                "latitude": ("time", np.linspace(-60, 60, n)),
+                "longitude": ("time", np.linspace(-170, 170, n)),
+            },
+            coords={
+                "time": np.datetime64("2020-06-17T00:00:00")
+                + np.arange(n).astype("timedelta64[m]")
+            },
+        )
+
+    def run_transform(self, pre, func_name, func):
+        from utils.processing_utils.ds_functions import PretransformationFuncs
+
+        ds = self.make_ds()
+        grid_ds = xr.open_dataset(_GRID_FILE).reset_coords()
+        T = Transformation(
+            self.get_config(pre),
+            "/data/NASA-SSH_alt_ref_at_v1_1_20200617.nc",
+            "2020-06-17T00:00:00Z",
+        )
+        factors = T.make_factors(grid_ds, ds)
+        with patch.object(PretransformationFuncs, func_name, func, create=True):
+            return T.transform(grid_ds, factors, ds)
+
+    @unittest.skipUnless(os.path.exists(_GRID_FILE), "ECCO_llc90 grid not present")
+    def test_pretransformation_error_fails_the_field(self):
+        from utils.processing_utils.ds_functions import PretransformationError
+
+        def boom(self, ds):
+            raise PretransformationError("no MERRA2 coverage for 2026-09-01")
+
+        out = self.run_transform(["boom_hard"], "boom_hard", boom)
+
+        self.assertEqual(len(out), 1)
+        field_DS, success, error_message = out[0]
+        self.assertFalse(success, "a failed applied correction was reported as success")
+        self.assertIn("no MERRA2 coverage", error_message)
+        var = "ssha_interpolated_to_ECCO_llc90"
+        self.assertIn(var, field_DS)
+        # An empty record, so no partially-corrected values reach the output. NaN has already
+        # been swapped for the netCDF fill value by this point, so compare against that.
+        self.assertTrue(
+            np.all(field_DS[var].values == grid_transformation.NETCDF_FILL_VALUE)
+        )
+        self.assertIn("no MERRA2 coverage", field_DS[var].attrs["empty_record_note"])
+
+    @unittest.skipUnless(os.path.exists(_GRID_FILE), "ECCO_llc90 grid not present")
+    def test_other_pretransformation_errors_still_proceed(self):
+        """The existing contract for QC maskers is unchanged: log it and map anyway."""
+
+        def boom(self, ds):
+            raise ValueError("a mask failed")
+
+        out = self.run_transform(["boom_soft"], "boom_soft", boom)
+
+        field_DS, success, error_message = out[0]
+        self.assertTrue(success)
+        self.assertEqual(error_message, "")
+        var = "ssha_interpolated_to_ECCO_llc90"
+        # The track was still binned, so some cells carry real data rather than fill.
+        real = field_DS[var].values != grid_transformation.NETCDF_FILL_VALUE
+        self.assertTrue(np.any(real))
+        self.assertNotIn("empty_record_note", field_DS[var].attrs)
+
+
 if __name__ == "__main__":
     unittest.main()
