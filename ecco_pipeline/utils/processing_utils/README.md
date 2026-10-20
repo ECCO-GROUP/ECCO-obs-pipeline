@@ -43,7 +43,18 @@ and naming it in the config — no changes to the transformation code.
   netCDF group, merging variables) before anything else.
 - **`PretransformationFuncs`** — run on the source `xr.Dataset` before mapping, typically
   to mask flagged/invalid data to NaN (e.g. `NASA_SSH_mask_nasa_flag`, the sea-ice QA
-  maskers).
+  maskers), or to apply a correction (`NASA_SSH_apply_dac_merra2_ib`).
+
+  Two failure policies. By default an exception is logged and swallowed, and mapping
+  continues: right for a masker, since a failed mask leaves the data unmasked. A function
+  that *applies* a correction must instead raise **`PretransformationError`**, which
+  `call_function` re-raises and `transform` turns into an empty record with
+  `success=False` — so `need_to_update()` retries the granule rather than writing values
+  that silently lack a correction the config says they carry.
+
+  A function that mutates `ds` in place needs a guard attribute (see `_merra2_ib_applied`):
+  the same `ds` is reused across grids and a function listed on several fields runs once per
+  field, so a non-idempotent correction would otherwise be applied repeatedly.
 - **`PosttransformationFuncs`** — run on the transformed `xr.DataArray` after mapping,
   typically unit conversions or time fixes.
 
@@ -53,6 +64,48 @@ Output-record construction and serialization: `make_empty_record()` builds a tar
 DataArray for a date/grid (the template every transformation fills and the fallback on
 failure), `TimeBound` centers a record's time within its averaging period, and
 `save_netcdf()` / `save_binary()` write the results.
+
+## `merra2_ib.py`
+
+An inverse barometer synthesised from hourly MERRA2 sea level pressure on llc90, replacing
+NASA-SSH's `inv_bar_cor` (which carries a 0.93 mm step at the Jason-3 to Sentinel-6a handover
+and is absent from the high-latitude collections). Rationale and measurements:
+[`docs/adr/0003-merra2-inverse-barometer.md`](../../../docs/adr/0003-merra2-inverse-barometer.md).
+
+Split in two, because the fit cannot run per granule:
+
+- **`build_ancillary(year, grid_geometry, ...)`** — offline, once per year, via the module's
+  own CLI. Two passes over the annual SLP file in month-sized blocks: fit the 35-column
+  harmonic model (S1/S2/S3, each with annual and semiannual modulation), then reduce the
+  air-tide-filtered field to one ocean-area-weighted mean per hour. Writes ~25 MB per year.
+
+      python ecco_pipeline/utils/processing_utils/merra2_ib.py --years 1992-2026 \
+          --grid-geometry /path/to/ECCO-GRID.nc
+
+- **`inverse_barometer_at(lat, lon, times)`** — per granule. Reads only the ~26 hourly records
+  bracketing the granule, subtracts the stored tide, and samples at each observation's nearest
+  llc90 cell and own timestamp. Returns metres plus a provenance dict. Raises
+  `MERRA2UnavailableError` (which the pre-transformation re-raises as
+  `PretransformationError`) when MERRA2 cannot reach the granule.
+
+Three details are load-bearing:
+
+- **Compact cell order.** `grids/ECCO_llc90.nc` holds XC/YC as (13, 90, 90) tiles, and raveling
+  that is *not* the MITgcm compact order the SLP binaries use — it is the same 105300 points
+  permuted. `compact_cell_tree` reorders via `llc_tiles_to_compact` below. Getting this wrong
+  samples pressure at the wrong place with nothing downstream complaining.
+- **The tide comes off the field, not the IB.** Subtracting from the per-sample IB would leave
+  `P_ref` carrying a tide the local pressure no longer has: a spurious globally uniform
+  oscillation.
+- **Precomputing `P_ref` is exact.** The ocean-area mean and linear interpolation in time are
+  both linear, so interpolating stored hourly means equals meaning the interpolated field. It
+  also keeps the cell areas and wet mask, which are not in `grids/ECCO_llc90.nc`, out of the
+  runtime path.
+
+Needs `MERRA2_SLP_DIR` and `MERRA2_IB_ANCILLARY_DIR` in `conf/global_settings.py`. Per-worker
+caches (the KD-tree, the SLP handles, the ancillary arrays) follow the same module-level-dict
+pattern as `_grid_ds_cache` in `transformations/grid_transformation.py`; `clear_caches()` is
+for tests.
 
 ## `llc_array_conversion.py`
 

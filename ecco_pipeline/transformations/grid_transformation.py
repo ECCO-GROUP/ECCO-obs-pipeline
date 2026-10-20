@@ -366,32 +366,52 @@ class Transformation(Dataset):
         # =====================================================
         # Loop through fields to transform
         # =====================================================
+        def empty_for(field: "Field", note: str) -> xr.DataArray:
+            """
+            Target-shaped empty record for a field that could not be mapped.
+
+            The name must match perform_mapping's output so downstream hemisphere merging
+            (open_and_concat) sees a consistent var.
+            """
+            da = records.make_empty_record(record_date, model_grid)
+            da.name = f"{field.name}_interpolated_to_{model_grid.name}"
+            da.attrs["long_name"] = field.long_name
+            da.attrs["standard_name"] = field.standard_name
+            da.attrs["units"] = field.units
+            da.attrs["empty_record_note"] = note
+            return da
+
         for field in fields_iter:
             logger.debug(f"Transforming {self.file_name} for field {field.name}")
 
+            pre_error = ""
             if field.pre_transformations:
                 try:
                     func_machine = PretransformationFuncs()
                     ds = func_machine.call_functions(field.pre_transformations, ds)
+                except ds_functions.PretransformationError as e:
+                    # The pre-transformation says its failure invalidates the output (e.g. the
+                    # MERRA2 IB could not be built). Fail the field rather than mapping values
+                    # that are missing a correction the config says they carry; success_b=False
+                    # makes need_to_update retry it on the next run.
+                    logger.error(f"Pre-transformation failed for {field.name}: {e}")
+                    pre_error = str(e)
                 except Exception as e:
                     logger.exception(e)
 
             error_message = ""
-            if field.name in ds.data_vars:
+            if pre_error:
+                error_message = f"Pre-transformation failed: {pre_error}"
+                field_DA = empty_for(field, error_message)
+                mapping_success = False
+            elif field.name in ds.data_vars:
                 try:
                     field_DA = self.perform_mapping(ds, factors, field, model_grid)
                     mapping_success = True
                 except Exception as e:
                     logger.exception(f"Transformation failed: {e}")
                     error_message = str(e)
-                    field_DA = records.make_empty_record(record_date, model_grid)
-                    # Name must match perform_mapping's output so downstream
-                    # hemisphere merging (open_and_concat) sees a consistent var.
-                    field_DA.name = f"{field.name}_interpolated_to_{model_grid.name}"
-                    field_DA.attrs["long_name"] = field.long_name
-                    field_DA.attrs["standard_name"] = field.standard_name
-                    field_DA.attrs["units"] = field.units
-                    field_DA.attrs["empty_record_note"] = "Transformation failed"
+                    field_DA = empty_for(field, "Transformation failed")
                     mapping_success = False
             else:
                 logger.warning(
@@ -401,16 +421,7 @@ class Transformation(Dataset):
                 # don't want to re-transform this every run. The error_message carries
                 # the data-quality issue so it surfaces on the dashboard as a warning.
                 error_message = f"Field '{field.name}' missing from source data — empty record created"
-                field_DA = records.make_empty_record(record_date, model_grid)
-                # Name must match perform_mapping's output so downstream
-                # hemisphere merging (open_and_concat) sees a consistent var.
-                field_DA.name = f"{field.name}_interpolated_to_{model_grid.name}"
-                field_DA.attrs["long_name"] = field.long_name
-                field_DA.attrs["standard_name"] = field.standard_name
-                field_DA.attrs["units"] = field.units
-                field_DA.attrs["empty_record_note"] = (
-                    f"{field.name} missing from source data"
-                )
+                field_DA = empty_for(field, f"{field.name} missing from source data")
                 mapping_success = True
 
             # =====================================================
@@ -429,16 +440,7 @@ class Transformation(Dataset):
                 except Exception as e:
                     logger.exception(f"Post-transformation failed: {e}")
                     error_message = str(e)
-                    field_DA = records.make_empty_record(record_date, model_grid)
-                    # Name must match perform_mapping's output so downstream
-                    # hemisphere merging (open_and_concat) sees a consistent var.
-                    field_DA.name = f"{field.name}_interpolated_to_{model_grid.name}"
-                    field_DA.attrs["long_name"] = field.long_name
-                    field_DA.attrs["standard_name"] = field.standard_name
-                    field_DA.attrs["units"] = field.units
-                    field_DA.attrs["empty_record_note"] = (
-                        "Post transformation(s) failed"
-                    )
+                    field_DA = empty_for(field, "Post transformation(s) failed")
                     mapping_success = False
 
             field_DA.values = np.where(

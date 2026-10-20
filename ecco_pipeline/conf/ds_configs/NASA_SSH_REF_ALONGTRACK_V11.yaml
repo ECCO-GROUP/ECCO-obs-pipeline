@@ -19,15 +19,17 @@ fields:
     units: m
     # ssha is NOT pre-masked by nasa_flag in the source; apply it here. (ssha_smoothed
     # already has the flag applied by the data producer, so it is not masked.)
-    # NASA_SSH_apply_dac_ibc subtracts dac and adds inv_bar_cor for both ssha fields
-    # (idempotent-guarded; listed on both fields so it runs regardless of job subset).
-    pre_transformations: ["NASA_SSH_mask_nasa_flag", "NASA_SSH_apply_dac_ibc"]
+    # NASA_SSH_apply_dac_merra2_ib subtracts dac and adds a MERRA2-derived inverse
+    # barometer for both ssha fields (idempotent-guarded; listed on both fields so it
+    # runs regardless of job subset). It replaces NASA_SSH_apply_dac_ibc, which used the
+    # producer's inv_bar_cor: see docs/adr/0003-merra2-inverse-barometer.md.
+    pre_transformations: ["NASA_SSH_mask_nasa_flag", "NASA_SSH_apply_dac_merra2_ib"]
     post_transformations: []
   - name: ssha_smoothed
     long_name: smoothed sea surface height anomaly
     standard_name: sea_surface_height_above_mean_sea_level
     units: m
-    pre_transformations: ["NASA_SSH_apply_dac_ibc"]
+    pre_transformations: ["NASA_SSH_apply_dac_merra2_ib"]
     post_transformations: []
 original_dataset_title: NASA-SSH Along Track Sea Surface Height from Standardized Reference Missions Only Version 1.1
 original_dataset_short_name: NASA_SSH_REF_ALONGTRACK_V11
@@ -36,7 +38,7 @@ original_dataset_reference: "https://archive.podaac.earthdata.nasa.gov/podaac-op
 original_dataset_doi: 10.5067/NSREF-AT0V11
 
 # Transformation
-t_version: 1.0 # Update this value if any changes are made to this file
+t_version: 2.0 # Update this value if any changes are made to this file
 time_bounds_var: ""
 transpose: False
 
@@ -52,7 +54,7 @@ mapping_operation: nanmean # source ~31% NaN in ssha
 # source grid for the grid source path. along_track derives its source geometry from
 # per-sample lat/lon and bins using the target grid's own per-cell radius.
 
-notes: "The output ssha and ssha_smoothed fields have the dynamic atmospheric correction (dac) subtracted and the inverse barometric correction (inv_bar_cor) added: ssha_out = ssha - dac + inv_bar_cor." # String to include in global attributes of output files
+notes: "The output ssha and ssha_smoothed fields have the dynamic atmospheric correction (dac) subtracted and a MERRA2-derived inverse barometer added: ssha_out = ssha - dac + inv_bar_cor_merra2. The IB is -(P - P_ref)/(rho*g) from hourly MERRA2 sea level pressure on llc90, with the solar air tide (S1/S2/S3) removed from the pressure field before sampling, evaluated at each observation's nearest llc90 cell and interpolated linearly to its own timestamp. P_ref is the ocean-area-weighted mean of the filtered field. The producer's inv_bar_cor is not used: it carries a 0.93 mm step at the Jason-3 to Sentinel-6a handover (cycle 1088, 2022-03-28) and is absent from the high-latitude collections. See docs/adr/0003-merra2-inverse-barometer.md." # String to include in global attributes of output files
 
 # Aggregation
 a_version: 1.0 # Update this value if any changes are made to this file
