@@ -480,5 +480,99 @@ class CMRHarvesterSpecialFetchTestCase(unittest.TestCase):
                 self.assertEqual(mock_requests.call_count, 1)
 
 
+@patch("harvesters.harvesterclasses.solr_utils.solr_update")
+@patch("harvesters.harvesterclasses.solr_utils.solr_query", return_value=[])
+@patch("harvesters.cmr_harvester.CMRQuery")
+class TellusGracGrfoFetchTestCase(unittest.TestCase):
+    """fetch_tellus_grac_grfo slices one multi-year file into monthly granules."""
+
+    FILENAME = "GRCTellus.JPL.200204_202003.GLO.RL06.3M.MSCNv04CRI.nc"
+    MOD_TIME = datetime(2020, 5, 1)
+
+    def setUp(self):
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmpdir.cleanup)
+        output_patch = patch("harvesters.harvesterclasses.OUTPUT_DIR", self.tmpdir.name)
+        output_patch.start()
+        self.addCleanup(output_patch.stop)
+
+    def make_harvester(self, mock_cmr_query):
+        mock_query = MagicMock()
+        mock_query.query.return_value = [
+            create_mock_cmr_granule(self.FILENAME, self.MOD_TIME)
+        ]
+        mock_cmr_query.return_value = mock_query
+
+        config = get_mock_config()
+        config["ds_name"] = "TELLUS_TEST"
+        config["filename_date_fmt"] = "%Y%m"
+        config["filename_date_regex"] = r"\d{6}"
+        config["start"] = "20020101T00:00:00Z"
+        config["end"] = "20251231T00:00:00Z"
+        return CMR_Harvester(config)
+
+    def write_parent_file(self, h):
+        import numpy as np
+        import xarray as xr
+
+        # Three monthly records: Jan and Mar 2020 present, Feb missing (a GRACE gap).
+        times = np.array(
+            ["2020-01-16T12:00", "2020-03-16T12:00"], dtype="datetime64[ns]"
+        )
+        ds = xr.Dataset(
+            {"lwe_thickness": (("time",), [1.0, 2.0])},
+            coords={"time": times},
+            attrs={
+                "time_coverage_start": "2020-01-01T00:00:00Z",
+                "time_coverage_end": "2020-03-31T00:00:00Z",
+            },
+        )
+        os.makedirs(h.target_dir, exist_ok=True)
+        local_fp = os.path.join(h.target_dir, self.FILENAME)
+        ds.to_netcdf(local_fp)
+        # Newer than the CMR mod time, so the harvester treats it as up to date.
+        os.utime(local_fp, (datetime(2020, 6, 1).timestamp(),) * 2)
+
+    def written_docs(self, mock_solr_update):
+        return [doc for c in mock_solr_update.call_args_list for doc in c.args[0]]
+
+    def test_unchanged_file_with_all_slices_in_solr_writes_no_docs(
+        self, mock_cmr_query, mock_solr_query, mock_solr_update
+    ):
+        h = self.make_harvester(mock_cmr_query)
+        self.write_parent_file(h)
+        for name in ("TELLUS_TEST_20200101.nc", "TELLUS_TEST_20200301.nc"):
+            h.solr_docs[name] = {
+                "harvest_success_b": True,
+                "download_time_dt": "2020-06-01T00:00:00Z",
+            }
+
+        h.fetch_tellus_grac_grfo()
+
+        self.assertEqual(self.written_docs(mock_solr_update), [])
+
+    def test_unchanged_file_backfills_only_slices_missing_from_solr(
+        self, mock_cmr_query, mock_solr_query, mock_solr_update
+    ):
+        h = self.make_harvester(mock_cmr_query)
+        self.write_parent_file(h)
+        h.solr_docs["TELLUS_TEST_20200101.nc"] = {
+            "harvest_success_b": True,
+            "download_time_dt": "2020-06-01T00:00:00Z",
+        }
+
+        h.fetch_tellus_grac_grfo()
+
+        docs = self.written_docs(mock_solr_update)
+        self.assertEqual([d["filename_s"] for d in docs], ["TELLUS_TEST_20200301.nc"])
+        self.assertTrue(docs[0]["harvest_success_b"])
+        # The slice file did not exist yet, so it was written for transformation.
+        self.assertTrue(
+            os.path.exists(
+                os.path.join(h.target_dir, "2020", "TELLUS_TEST_20200301.nc")
+            )
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -49,6 +49,9 @@ Version numbers follow [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.
   name would have made alternating runs wipe each other's work.
 - **A newly enabled grid was transformed but never aggregated**: Startup now registers any enabled 
   grid Solr lacks, so enabling a grid takes only a `GRIDS` edit in `global_settings`.
+- **TELLUS GRACE-FO reported every month as harvested on every run**: with its multi-year file
+  unchanged, `fetch_tellus_grac_grfo` still rewrote all ~250 monthly granule docs, so the run
+  digest counted them as this run's activity. It now writes only slices missing or failed in Solr.
 
 ### Behavior Changes
 

@@ -313,11 +313,21 @@ class CMR_Harvester(Harvester):
                     )
                     filename_time = str(time_dt)[:10].replace("-", "")
                     slice_filename = f"{self.ds_name}_{filename_time}.nc"
+                    # With the parent file unchanged, only slices missing or failed in
+                    # Solr need a doc. Rewriting the rest stamps every month with this
+                    # run's attempt time and id, so each run reports all ~250 months as
+                    # harvested activity.
+                    if not downloaded and not self.check_update(
+                        slice_filename, cmr_granule.mod_time
+                    ):
+                        continue
                     slice_local_fp = os.path.join(
                         self.target_dir, str(time_dt.year), slice_filename
                     )
                     os.makedirs(os.path.dirname(slice_local_fp), exist_ok=True)
-                    if downloaded:
+                    # A slice that reaches here with the parent unchanged is one Solr
+                    # lacks or marked failed; its file may never have been written.
+                    if downloaded or not os.path.exists(slice_local_fp):
                         sub_ds.to_netcdf(slice_local_fp)
 
                 except Exception as e:
