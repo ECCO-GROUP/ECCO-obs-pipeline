@@ -93,8 +93,15 @@ the MERRA2 days, their checksums and the climatology id used.
   the offset is the change of `P_ref` domain from the llc90 wet mask to `FROCEAN`. Native SLP
   sampled at llc90 centres matches the llc90 binary to 5.6 Pa rms at the same hour and 52 Pa
   at one hour off, which confirms the time alignment.
-- GMSL over 2020-2026 against the `t_version` 2.0 output: pending.
-- About 8 MB a day, 3 GB a year, in `MERRA2_DIR`. A backfill from 1992 is a few hours.
+- Area-weighted llc90 GMSL over 2020-01 to 2026-07 (2388 days, 241 cycles, identical cell
+  coverage), with the climatology fitted over 2020-2025 only: native minus the ADR 0003 llc90
+  IB is +0.26 mm with a per-cycle std of 0.24 mm, against a GMSL std of 8.3 mm. The offset
+  holds between 0.21 and 0.29 mm in every year, with no trend (+0.004 mm/yr) and no step at
+  the Jason-3 to Sentinel-6a handover (-0.04 ± 0.03 mm), so it is the `FROCEAN` `P_ref`
+  domain and not drift. Against DAC the annual amplitude of the difference drops from 0.47 mm
+  with the llc90 IB to 0.38 mm with the native one.
+- About 8 MB a day, 3 GB a year, in `MERRA2_DIR`. A backfill from 1992 is about six hours
+  with `MERRA2_WORKERS=12`.
 - `MERRA2_SLP_DIR` and `MERRA2_IB_ANCILLARY_DIR` are gone; `MERRA2_DIR` replaces them.
 - `t_version` for `NASA_SSH_REF_ALONGTRACK_V11` goes to 3.0.
 - Transformation docs written before fingerprints existed carry none and are accepted as

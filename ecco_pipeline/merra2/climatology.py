@@ -13,8 +13,8 @@ the IB of hours already processed. Refit deliberately (``python -m merra2 build-
 and bump the dataset's t_version. ``fingerprint_id`` is folded into each dependent
 transformation's fingerprint, so a refit invalidates them even without the bump.
 
-Validated against the llc90 per-year fits it replaces: 1.1-1.6 mm rms per cell and under 0.1
-mm in the ocean mean, against a 7 mm rms air tide.
+Against each year's own fit it differs by 1.1-1.6 mm rms per cell and under 0.1 mm in the
+ocean mean, against a 7 mm rms air tide.
 """
 
 from __future__ import annotations

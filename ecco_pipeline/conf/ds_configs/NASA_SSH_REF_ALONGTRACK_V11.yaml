@@ -21,8 +21,8 @@ fields:
     # already has the flag applied by the data producer, so it is not masked.)
     # NASA_SSH_apply_dac_merra2_ib subtracts dac and adds a MERRA2-derived inverse
     # barometer for both ssha fields (idempotent-guarded; listed on both fields so it
-    # runs regardless of job subset). It replaces NASA_SSH_apply_dac_ibc, which used the
-    # producer's inv_bar_cor: see docs/adr/0003-merra2-inverse-barometer.md.
+    # runs regardless of job subset). The producer's inv_bar_cor is not used: see
+    # docs/adr/0003-merra2-inverse-barometer.md.
     pre_transformations: ["NASA_SSH_mask_nasa_flag", "NASA_SSH_apply_dac_merra2_ib"]
     post_transformations: []
   - name: ssha_smoothed

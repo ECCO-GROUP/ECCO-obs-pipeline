@@ -394,8 +394,8 @@ class PretransformationFuncs:
         Replace the producer's atmospheric correction with a MERRA2-derived inverse barometer:
         `ssha_out = ssha - dac + ib_merra2`, for both `ssha` and `ssha_smoothed`.
 
-        Supersedes `NASA_SSH_apply_dac_ibc`, which used the producer's `inv_bar_cor`. Two
-        reasons, both in `docs/adr/0003-merra2-inverse-barometer.md`:
+        The producer's `inv_bar_cor` is not used, for two reasons, both in
+        `docs/adr/0003-merra2-inverse-barometer.md`:
 
         - `inv_bar_cor` is not consistent across the Jason-3 to Sentinel-6a reference-mission
           handover. `mean(dac - inv_bar_cor)` steps by +0.926 +- 0.082 mm at NASA-SSH cycle
@@ -408,12 +408,13 @@ class PretransformationFuncs:
         Idempotency: pre_transformations mutate `ds` in place, the same `ds` is reused across
         grids (llc90 then llc270), and this function is listed on both fields, so it can be
         invoked several times for one granule. The guard attribute makes the correction apply
-        exactly once, and also avoids repeating the MERRA2 read and the nearest-cell query.
+        exactly once, and also avoids repeating the MERRA2 read.
 
         Raises `PretransformationError` when MERRA2 cannot cover the granule's times, rather
         than falling back to `inv_bar_cor` or to `dac` alone. Either fallback would put a
-        differently-corrected span into the middle of the record; failing instead gets the
-        granule retried once MERRA2 extends.
+        differently-corrected span into the middle of the record. Granules past the store's
+        coverage are held by the transformation factory and never reach this; the error is
+        for a gap inside the record.
         """
         if ds.attrs.get("_merra2_ib_applied"):
             return ds
@@ -477,10 +478,8 @@ class PretransformationFuncs:
         correction (inv_bar_cor) to the along-track SSHA fields: subtract dac and add
         inv_bar_cor, for both `ssha` and `ssha_smoothed`.
 
-        Superseded by `NASA_SSH_apply_dac_merra2_ib`, because `inv_bar_cor` carries a
-        +0.926 mm step at the Jason-3 to Sentinel-6a handover (NASA-SSH cycle 1088) and the
-        high-latitude collections do not ship it at all. Kept so the two corrections can still
-        be compared against each other.
+        No current config uses this; `NASA_SSH_apply_dac_merra2_ib` says why. It is the
+        producer-IB variant for comparing the two corrections.
 
         dac and inv_bar_cor are (time,) with no fill/NaN wherever the SSHA fields are
         valid, so the correction introduces no new NaN.

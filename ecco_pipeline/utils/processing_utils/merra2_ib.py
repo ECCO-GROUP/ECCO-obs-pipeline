@@ -122,7 +122,7 @@ def tide_pa(tide_coef: np.ndarray, lo: int, hi: int) -> np.ndarray:
     Solar air tide in Pa for hourly records [lo, hi), shaped (hi-lo, NPTS).
 
     ``tide_coef`` is the tidal block only, i.e. design columns ``N_NON_TIDAL:``, which is what
-    the ancillary file stores.
+    the climatology file stores.
     """
     x = design(np.arange(lo, hi, dtype=np.float64))
     return x[:, N_NON_TIDAL:] @ tide_coef

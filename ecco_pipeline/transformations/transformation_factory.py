@@ -820,9 +820,8 @@ class TxJobFactory(baseclasses.Dataset):
         """
         Whether the upstream inputs a successful doc was built from are still current.
 
-        A doc written before fingerprints existed has none; it is accepted rather than
-        re-transformed, so adopting fingerprints does not by itself force a full rerun. The
-        t_version bump that accompanies the store change is what rebuilds those.
+        A doc with no fingerprint is accepted as current, so adding ``requires`` to a dataset
+        does not by itself re-transform everything; a ``t_version`` bump does.
         """
         if not self.dependency:
             return True

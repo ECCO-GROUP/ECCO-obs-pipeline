@@ -17,7 +17,7 @@ def test_contiguous_end_stops_at_the_first_gap():
     assert store.contiguous_end(days, datetime(2019, 12, 31)) is None
 
 
-def test_discover_reads_the_stream_from_cmr_not_a_hardcoded_id():
+def test_discover_reads_the_stream_from_the_granule_name():
     g1, g2 = MagicMock(), MagicMock()
     g1.url = "https://data.gesdisc.earthdata.nasa.gov/data/MERRA2/M2I1NXASM.5.12.4/2021/09/MERRA2_401.inst1_2d_asm_Nx.20210901.nc4"
     g2.url = "https://data.gesdisc.earthdata.nasa.gov/data/MERRA2/M2I1NXASM.5.12.4/1992/01/MERRA2_200.inst1_2d_asm_Nx.19920101.nc4"
@@ -119,3 +119,34 @@ def test_needs_fetch_on_reissue_or_newer_cmr_record(tmp_path):
     newer.cmr_updated = datetime(2024, 5, 1)
     assert fetch.needs_fetch(newer, have, tmp_path)
     assert fetch.needs_fetch(_remote(), None, tmp_path)
+
+
+def _write_from_worker(tmp_path, initializer=None):
+    from concurrent.futures import ThreadPoolExecutor
+
+    def write():
+        xr.Dataset({"a": ("x", np.zeros(3))}).to_netcdf(
+            tmp_path / "day.nc.part", engine="netcdf4"
+        )
+
+    with ThreadPoolExecutor(1, initializer=initializer) as pool:
+        pool.submit(write).result()
+
+
+def test_worker_threads_do_not_print_hdf5_diagnostics(tmp_path, capfd):
+    import ctypes
+
+    import netCDF4  # noqa: F401
+
+    try:
+        ctypes.CDLL(None).H5Eset_auto2
+    except AttributeError:
+        pytest.skip("HDF5 loaded privately; the quieting is a documented no-op here")
+    (tmp_path / "noisy").mkdir()
+    _write_from_worker(tmp_path / "noisy")
+    if "HDF5-DIAG" not in capfd.readouterr().err:
+        pytest.skip("this HDF5 build does not print the probe trace")
+    (tmp_path / "quiet").mkdir()
+    _write_from_worker(tmp_path / "quiet", initializer=fetch._quiet_hdf5_errors)
+    assert "HDF5-DIAG" not in capfd.readouterr().err
+    assert (tmp_path / "quiet" / "day.nc.part").exists()

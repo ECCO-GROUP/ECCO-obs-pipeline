@@ -3,8 +3,8 @@ Discover MERRA2 SLP days in CMR and keep the native-grid store current.
 
 Each day is fetched as an OPeNDAP subset holding only ``SLP`` (about 8 MB instead of the 207 MB
 full M2I1NXASM file), checked, and rewritten as ``MERRA2_SLP_<YYYYMMDD>.nc`` with its
-provenance. CMR supplies the real granule name, so the stream number in it (200/300/400, or
-401 for a month GMAO reprocessed) never has to be hard-coded.
+provenance. The stream number (200/300/400 by era, or 401 for a month GMAO reprocessed) is
+read from the granule name CMR returns, since it cannot be derived from the date.
 """
 
 from __future__ import annotations
@@ -37,6 +37,29 @@ SOLR_BATCH = 200
 # HDF5 (under netCDF4/xarray) is not thread-safe. Downloads run in parallel threads; every
 # netCDF open and write goes through this lock.
 _NC_LOCK = threading.Lock()
+
+
+def _quiet_hdf5_errors() -> None:
+    """
+    Turn off HDF5's automatic error printing in the calling thread.
+
+    netCDF-C turns it off only in the thread that loads the library, so every file created
+    from a worker thread prints a 25-line HDF5-DIAG trace for the "does this file exist yet"
+    probe that precedes the create. The write succeeds; a 2500-day sync buries its real
+    errors under 60,000 such lines. Errors still reach Python as exceptions through
+    netCDF-C's return codes; only the stderr print goes. A no-op where the symbol is not
+    reachable, which costs the noise, nothing else.
+    """
+    import ctypes
+
+    import netCDF4  # noqa: F401  # loads the HDF5 that netCDF-C uses, so the symbol resolves
+
+    try:
+        set_auto = ctypes.CDLL(None).H5Eset_auto2
+    except (OSError, AttributeError):
+        return
+    set_auto.argtypes = [ctypes.c_int64, ctypes.c_void_p, ctypes.c_void_p]
+    set_auto(0, None, None)  # H5E_DEFAULT, no handler
 
 
 @dataclass
@@ -261,7 +284,9 @@ def sync(
             solr_utils.solr_update(list(docs), commit=False)
             docs.clear()
 
-    with ThreadPoolExecutor(max_workers=workers) as pool:
+    with ThreadPoolExecutor(
+        max_workers=workers, initializer=_quiet_hdf5_errors
+    ) as pool:
         futures = {pool.submit(fetch_day, r, base): r for r in todo}
         for i, fut in enumerate(as_completed(futures), 1):
             r = futures[fut]
