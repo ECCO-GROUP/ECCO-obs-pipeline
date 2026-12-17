@@ -31,6 +31,15 @@ Version numbers follow [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.
   uses, instead of letting the pipeline proceed with the grid silently absent.
 - The run summary records a `grid_coverage` map of which datasets each grid covered. The existing
   `grids` field is only the CLI filter, which no longer describes what a run did.
+- **NASA_SSH_REF_ALONGTRACK_V11 inverse barometer from MERRA2** (`t_version` 3.0): `ssha` is now
+  `ssha - dac + ib` with the IB computed from native-grid MERRA2 hourly SLP, not the producer's
+  `inv_bar_cor`, which steps by 0.9 mm at the Jason-3/Sentinel-6a handover. A new `merra2` stage,
+  run first by `--step all`, keeps a local SLP store current; granules past its coverage wait
+  instead of failing, and reissued MERRA2 days re-transform the granules that read them
+  ([ADR 0003](docs/adr/0003-merra2-inverse-barometer.md), [ADR 0004](docs/adr/0004-merra2-native-store.md)).
+  **Set `MERRA2_DIR` in `global_settings.py`, authorize GES DISC for the Earthdata login, run
+  `python -m merra2 sync` and `python -m merra2 build-climatology`, then reprocess
+  NASA_SSH_REF_ALONGTRACK_V11 on all grids.**
 
 ### Bug Fixes
 
