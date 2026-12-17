@@ -31,6 +31,19 @@ FAILURE_RECORD_NOTES = frozenset(
     {"Transformation failed", "Post transformation(s) failed"}
 )
 
+# Failure notes that carry a variable reason after a fixed prefix, matched by prefix.
+# grid_transformation writes "Pre-transformation failed: <reason>" when a
+# pre-transformation raises PretransformationError (e.g. MERRA2 does not yet reach the
+# granule).
+FAILURE_RECORD_NOTE_PREFIXES = ("Pre-transformation failed:",)
+
+
+def is_failure_note(note) -> bool:
+    """True if an ``empty_record_note`` marks a placeholder from a failed transformation."""
+    if not isinstance(note, str):
+        return False
+    return note in FAILURE_RECORD_NOTES or note.startswith(FAILURE_RECORD_NOTE_PREFIXES)
+
 
 def _star_transformation(job_param: tuple) -> tuple:
     """
@@ -857,8 +870,8 @@ class TxJobFactory(baseclasses.Dataset):
         different lookups. Both are read in one open, because this runs once per
         candidate output file and a large backlog means tens of thousands of opens.
 
-        ``failed`` is True when any data variable carries a note in
-        FAILURE_RECORD_NOTES, i.e. the file is a placeholder written by a failed
+        ``failed`` is True when any data variable carries a failure note
+        (is_failure_note), i.e. the file is a placeholder written by a failed
         transformation. An unreadable file returns ``(None, True)``: it is both a
         version mismatch and untrustworthy, so every caller re-transforms.
         """
@@ -866,7 +879,7 @@ class TxJobFactory(baseclasses.Dataset):
             with xr.open_dataset(output_path) as ds:
                 version = ds.attrs.get("transformation_version")
                 failed = any(
-                    ds[var].attrs.get("empty_record_note") in FAILURE_RECORD_NOTES
+                    is_failure_note(ds[var].attrs.get("empty_record_note"))
                     for var in ds.data_vars
                 )
         except Exception:
