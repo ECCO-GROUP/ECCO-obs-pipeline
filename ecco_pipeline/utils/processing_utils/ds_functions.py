@@ -446,10 +446,11 @@ class PretransformationFuncs:
                 "long_name": "inverse barometric correction derived from MERRA2 sea level pressure",
                 "units": "m",
                 "comment": (
-                    "-(P - P_ref)/(rho g) from hourly MERRA2 SLP on llc90 with the solar air "
-                    "tide removed from the field before sampling; nearest llc90 cell, linear "
-                    "in time to each sample's own timestamp. P_ref is the ocean-area-weighted "
-                    "mean of the filtered field."
+                    "-(P - P_ref)/(rho g) from hourly native-grid MERRA2 SLP (M2I1NXASM) with "
+                    "a fixed solar air-tide climatology removed from the field before "
+                    "sampling; bilinear in space, linear in time to each sample's own "
+                    "timestamp. P_ref is the FROCEAN x cos(lat) weighted ocean mean of the "
+                    "filtered field."
                 ),
             },
         )
@@ -462,8 +463,8 @@ class PretransformationFuncs:
         for k, v in provenance.items():
             ds.attrs[k] = v
         logger.info(
-            "applied MERRA2 IB from %s: %d samples, %.2f to %.2f mm",
-            provenance.get("merra2_source_files", "?"),
+            "applied MERRA2 IB from days %s: %d samples, %.2f to %.2f mm",
+            provenance.get("merra2_days", "?"),
             int(np.isfinite(ib).sum()),
             np.nanmin(ib) * 1000.0,
             np.nanmax(ib) * 1000.0,

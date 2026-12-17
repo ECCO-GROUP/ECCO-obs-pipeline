@@ -60,16 +60,18 @@ Script that contains some settings that are used globally throughout the pipelin
 
 ### MERRA2 inverse barometer
 
-`NASA_SSH_REF_ALONGTRACK_V11` synthesises its inverse barometer correction from MERRA2 sea level pressure rather than using the producer's `inv_bar_cor` (see [`docs/adr/0003-merra2-inverse-barometer.md`](../../docs/adr/0003-merra2-inverse-barometer.md)). Two settings support it:
+`NASA_SSH_REF_ALONGTRACK_V11` synthesises its inverse barometer correction from MERRA2 sea level pressure rather than using the producer's `inv_bar_cor` (see [`docs/adr/0003-merra2-inverse-barometer.md`](../../docs/adr/0003-merra2-inverse-barometer.md) and [`docs/adr/0004-merra2-native-store.md`](../../docs/adr/0004-merra2-native-store.md)). It declares `requires: ["merra2_slp"]`, which makes the default `--step all` sync the MERRA2 store before any dataset runs.
 
-- `MERRA2_SLP_DIR` — directory of annual hourly MERRA2 SLP on llc90, as MITgcm compact binaries named `SLP_merra2tollc90_<YYYY>`. About 3.7 GB per year, but only the ~26 hourly records bracketing a granule are read, so this can live on slower storage than `OUTPUT_DIR`.
-- `MERRA2_IB_ANCILLARY_DIR` — per-year air-tide coefficients and hourly reference pressure derived from the above. Defaults to `MERRA2_SLP_DIR / 'ib_ancillary'`.
+- `MERRA2_DIR` holds the store: daily native-grid SLP under `slp/<YYYY>/`, the FROCEAN constants, and the air-tide climatology. About 3 GB per year of SLP. Not in git and not published.
+- `MERRA2_START` (optional, default 1992-01-01) is the first day the store holds.
 
-The ancillary must be built before the first transform, and rebuilt for any year whose SLP file has grown (the current year, as MERRA2 publishes):
+Access needs an Earthdata login in `~/.netrc` (already required by the harvesters) with the **NASA GESDISC DATA ARCHIVE** application authorised on the Earthdata profile.
+
+First-time setup, run from `ecco_pipeline/`:
 
 ```
-python ecco_pipeline/utils/processing_utils/merra2_ib.py --years 1992-2026 \
-    --grid-geometry /path/to/ECCO-GRID.nc
+python -m merra2 sync                  # backfill from MERRA2_START; long, resumable
+python -m merra2 build-climatology     # fixed air-tide fit over 1992-2025
 ```
 
-Years whose ancillary already matches the SLP file on disk are skipped, so this is safe to re-run; `--force` rebuilds anyway. About 25 MB per year. A granule MERRA2 cannot reach is reported as a failed transformation and retried on a later run, rather than being written with a different correction.
+After that the weekly pipeline run keeps the store current. Granules past MERRA2's coverage are held, not failed: they are reported as waiting and transformed by the first run after MERRA2 reaches them. MERRA2 is published monthly, a few weeks after each month ends. A MERRA2 day reissued upstream re-transforms the granules that read it. The climatology is only refitted deliberately; the `merra2` step warns once enough of its fit period has been reissued.

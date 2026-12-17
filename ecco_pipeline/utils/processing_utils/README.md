@@ -67,45 +67,28 @@ failure), `TimeBound` centers a record's time within its averaging period, and
 
 ## `merra2_ib.py`
 
-An inverse barometer synthesised from hourly MERRA2 sea level pressure on llc90, replacing
-NASA-SSH's `inv_bar_cor` (which carries a 0.93 mm step at the Jason-3 to Sentinel-6a handover
-and is absent from the high-latitude collections). Rationale and measurements:
-[`docs/adr/0003-merra2-inverse-barometer.md`](../../../docs/adr/0003-merra2-inverse-barometer.md).
+The inverse barometer for `NASA_SSH_apply_dac_merra2_ib`: `-(P - P_ref)/(rho g)` from hourly
+native-grid MERRA2 sea level pressure, with the solar air tide removed from the field before
+sampling. Reads the store the pipeline's `merra2` step maintains (`ecco_pipeline/merra2/`):
+daily SLP files, the FROCEAN constants, and the fixed air-tide climatology. Background in
+`docs/adr/0003-merra2-inverse-barometer.md`; the store, the climatology and the native grid in
+`docs/adr/0004-merra2-native-store.md`.
 
-Split in two, because the fit cannot run per granule:
+Things that are easy to get wrong:
 
-- **`build_ancillary(year, grid_geometry, ...)`** — offline, once per year, via the module's
-  own CLI. Two passes over the annual SLP file in month-sized blocks: fit the 35-column
-  harmonic model (S1/S2/S3, each with annual and semiannual modulation), then reduce the
-  air-tide-filtered field to one ocean-area-weighted mean per hour. Writes ~25 MB per year.
-
-      python ecco_pipeline/utils/processing_utils/merra2_ib.py --years 1992-2026 \
-          --grid-geometry /path/to/ECCO-GRID.nc
-
-- **`inverse_barometer_at(lat, lon, times)`** — per granule. Reads only the ~26 hourly records
-  bracketing the granule, subtracts the stored tide, and samples at each observation's nearest
-  llc90 cell and own timestamp. Returns metres plus a provenance dict. Raises
-  `MERRA2UnavailableError` (which the pre-transformation re-raises as
-  `PretransformationError`) when MERRA2 cannot reach the granule.
-
-Three details are load-bearing:
-
-- **Compact cell order.** `grids/ECCO_llc90.nc` holds XC/YC as (13, 90, 90) tiles, and raveling
-  that is *not* the MITgcm compact order the SLP binaries use — it is the same 105300 points
-  permuted. `compact_cell_tree` reorders via `llc_tiles_to_compact` below. Getting this wrong
-  samples pressure at the wrong place with nothing downstream complaining.
 - **The tide comes off the field, not the IB.** Subtracting from the per-sample IB would leave
   `P_ref` carrying a tide the local pressure no longer has: a spurious globally uniform
   oscillation.
-- **Precomputing `P_ref` is exact.** The ocean-area mean and linear interpolation in time are
-  both linear, so interpolating stored hourly means equals meaning the interpolated field. It
-  also keeps the cell areas and wet mask, which are not in `grids/ECCO_llc90.nc`, out of the
-  runtime path.
+- **The tide is evaluated at the hour of the record's own calendar year**, the same index the
+  climatology was fitted on (`climatology.year_hours`). The design's annual terms use
+  `HOURS_PER_YEAR`, so the index resets each 1 January in both the fit and the evaluation.
+- **A granule reads its day and the next.** The record after 23:00Z lives in the next day's
+  file; `inputs_for` names both, and the transformation factory's fingerprint covers both.
+- **Longitude wraps** in `_bilinear`: the grid starts at -180 and does not repeat 180.
 
-Needs `MERRA2_SLP_DIR` and `MERRA2_IB_ANCILLARY_DIR` in `conf/global_settings.py`. Per-worker
-caches (the KD-tree, the SLP handles, the ancillary arrays) follow the same module-level-dict
-pattern as `_grid_ds_cache` in `transformations/grid_transformation.py`; `clear_caches()` is
-for tests.
+Per-worker caches (a few days of SLP, the weights, the climatology) follow the module-level-dict
+pattern of `_grid_ds_cache` in `transformations/grid_transformation.py`; `clear_caches()` is for
+tests.
 
 ## `llc_array_conversion.py`
 
