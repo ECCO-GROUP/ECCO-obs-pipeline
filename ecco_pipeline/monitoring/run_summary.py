@@ -58,6 +58,7 @@ _STAGE_FIELDS = {
     "harvest": ("granule", "last_attempt_dt", "harvest_success_b"),
     "transform": ("transformation", "transformation_started_dt", "success_b"),
     "aggregate": ("aggregation", "aggregation_time_dt", "aggregation_success_b"),
+    "merra2": ("merra2_day", "last_attempt_dt", "success_b"),
 }
 
 _ERROR_SAMPLE_LIMIT = 5

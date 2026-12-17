@@ -327,6 +327,8 @@ class StartPipelineTestCase(unittest.TestCase):
 
     def test_all_runs_every_stage_and_concatenates(self):
         with (
+            patch.object(run_pipeline, "needs_merra2", return_value=False),
+            patch.object(run_pipeline, "run_merra2", return_value=["m"]) as mock_m,
             patch.object(run_pipeline, "run_harvester", return_value=["h"]),
             patch.object(run_pipeline, "run_transformation", return_value=["t"]),
             patch.object(run_pipeline, "run_aggregation", return_value=["a"]),
@@ -334,6 +336,33 @@ class StartPipelineTestCase(unittest.TestCase):
             results = run_pipeline.start_pipeline(self.make_args("all"))
 
         self.assertEqual(results, ["h", "t", "a"])
+        mock_m.assert_not_called()
+
+    def test_all_syncs_merra2_first_when_a_dataset_requires_it(self):
+        with (
+            patch.object(run_pipeline, "needs_merra2", return_value=True),
+            patch.object(run_pipeline, "run_merra2", return_value=["m"]),
+            patch.object(run_pipeline, "run_harvester", return_value=["h"]),
+            patch.object(run_pipeline, "run_transformation", return_value=["t"]),
+            patch.object(run_pipeline, "run_aggregation", return_value=["a"]),
+        ):
+            results = run_pipeline.start_pipeline(self.make_args("all"))
+
+        self.assertEqual(results, ["m", "h", "t", "a"])
+
+    def test_merra2_step_runs_only_the_sync(self):
+        with (
+            patch.object(run_pipeline, "run_merra2", return_value=["m"]),
+            patch.object(run_pipeline, "run_harvester") as mock_h,
+        ):
+            results = run_pipeline.start_pipeline(self.make_args("merra2"))
+
+        self.assertEqual(results, ["m"])
+        mock_h.assert_not_called()
+
+    def test_needs_merra2_reads_requires_from_configs(self):
+        self.assertTrue(run_pipeline.needs_merra2(["NASA_SSH_REF_ALONGTRACK_V11"]))
+        self.assertFalse(run_pipeline.needs_merra2(["NASA_SSH_REF_SIMPLE_GRID_V11"]))
 
 
 if __name__ == "__main__":

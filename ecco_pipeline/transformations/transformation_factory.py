@@ -10,6 +10,7 @@ import xarray as xr
 import baseclasses
 from conf.global_settings import OUTPUT_DIR
 from transformations.grid_transformation import Transformation, TxResult, transform
+from transformations import dependencies
 from utils.pipeline_utils import file_utils, grid_registry, log_config, solr_utils
 
 logger = logging.getLogger("pipeline")
@@ -172,10 +173,46 @@ class TxJobFactory(baseclasses.Dataset):
         self.grids = baseclasses.Config.grids_for(self.config)
         logger.debug(f"{self.ds_name} grids: {', '.join(self.grids) or 'none'}")
 
+        # Granules held back because an upstream input (MERRA2) does not reach them yet.
+        # Not failures: no doc and no placeholder is written, and they are picked up by the
+        # first run after the input extends.
+        self.waiting_count = 0
+        self.dependency = dependencies.for_config(self.config)
+
     def start_factory(self) -> str:
         if not self.harvested_granules:
             logger.info(f"No harvested granules found in solr for {self.ds_name}")
             return "No transformations performed"
+        status = self._run()
+        if self.waiting_count:
+            status += (
+                f"; {self.waiting_count} granule(s) waiting on {self.dependency.name} "
+                f"(reaches {self.dependency.coverage_end})"
+            )
+        if self.dependency is not None:
+            # Written at zero too, or the dashboard keeps showing a backlog that has cleared.
+            self._record_waiting()
+        return status
+
+    def _record_waiting(self) -> None:
+        dataset_docs = solr_utils.solr_query(
+            [f"dataset_s:{self.ds_name}", "type_s:dataset"], rows=1
+        )
+        if not dataset_docs:
+            return
+        solr_utils.solr_update(
+            [
+                {
+                    "id": dataset_docs[0]["id"],
+                    "waiting_on_s": {"set": self.dependency.name},
+                    "waiting_granules_i": {"set": self.waiting_count},
+                    "dependency_coverage_end_dt": {"set": self.dependency.coverage_end},
+                }
+            ],
+            commit=False,
+        )
+
+    def _run(self) -> str:
         self.initialize_jobs()
         if self.job_params:
             self.execute_jobs()
@@ -483,6 +520,7 @@ class TxJobFactory(baseclasses.Dataset):
                                 "transformation_started_dt": {"set": started_dt},
                                 "error_message_s": {"set": in_progress_msg},
                                 "origin_checksum_s": {"set": checksum},
+                                **self._fingerprint_update(granule, atomic=True),
                             }
                         )
                     else:
@@ -502,6 +540,7 @@ class TxJobFactory(baseclasses.Dataset):
                                 "transformation_in_progress_b": True,
                                 "success_b": False,
                                 "error_message_s": in_progress_msg,
+                                **self._fingerprint_update(granule, atomic=False),
                             }
                         )
                     field_map[(grid_name, field.name)] = doc_id
@@ -510,6 +549,12 @@ class TxJobFactory(baseclasses.Dataset):
         if updates:
             solr_utils.solr_update(stamp_run_id(updates, self.run_id), commit=False)
         return doc_id_maps
+
+    def _fingerprint_update(self, granule: dict, atomic: bool) -> dict:
+        if not self.dependency:
+            return {}
+        fp = self.dependency.fingerprint(granule.get("date_dt"))
+        return {"input_fingerprint_s": {"set": fp} if atomic else fp}
 
     def record_results(self, results: Iterable[TxResult]) -> None:
         """
@@ -629,7 +674,7 @@ class TxJobFactory(baseclasses.Dataset):
         # tx fields are read here.
         solr_txs = solr_utils.solr_query(
             fq,
-            fl="id,pre_transformation_file_path_s,field_s,grid_name_s,success_b,transformation_version_f,origin_checksum_s",
+            fl="id,pre_transformation_file_path_s,field_s,grid_name_s,success_b,transformation_version_f,origin_checksum_s,input_fingerprint_s",
         )
         tx_dict = defaultdict(list)
         self.existing_tx_ids = {}
@@ -646,6 +691,9 @@ class TxJobFactory(baseclasses.Dataset):
         reconstructed = 0
         recovered = []
         for granule in self.harvested_granules:
+            if self.dependency and not self.dependency.covers(granule["date_dt"]):
+                self.waiting_count += 1
+                continue
             grid_fields = {}
             for grid in self.grids:
                 fields_for_grid = []
@@ -686,6 +734,11 @@ class TxJobFactory(baseclasses.Dataset):
                 all_jobs.append((granule, grid_fields))
 
         self.reconstructed_count = reconstructed
+        if self.waiting_count:
+            logger.info(
+                f"{self.waiting_count} granule(s) waiting on {self.dependency.name}, "
+                f"which reaches {self.dependency.coverage_end}"
+            )
         self.record_recovered(recovered)
         if reconstructed or recovered:
             if reconstructed:
@@ -758,9 +811,25 @@ class TxJobFactory(baseclasses.Dataset):
             tx.get("success_b")
             and tx.get("transformation_version_f") == self.t_version
             and tx["origin_checksum_s"] == granule["checksum_s"]
+            and self._fingerprint_matches(granule, tx)
         ):
             return False
         return True
+
+    def _fingerprint_matches(self, granule: dict, tx: dict) -> bool:
+        """
+        Whether the upstream inputs a successful doc was built from are still current.
+
+        A doc written before fingerprints existed has none; it is accepted rather than
+        re-transformed, so adopting fingerprints does not by itself force a full rerun. The
+        t_version bump that accompanies the store change is what rebuilds those.
+        """
+        if not self.dependency:
+            return True
+        have = tx.get("input_fingerprint_s")
+        if have is None:
+            return True
+        return have == self.dependency.fingerprint(granule["date_dt"])
 
     def recoverable_from_disk(self, granule: dict, tx: dict, grid_name: str, field):
         """
@@ -790,6 +859,10 @@ class TxJobFactory(baseclasses.Dataset):
         if not tx.get("id"):
             return None
         if tx.get("origin_checksum_s") != granule.get("checksum_s"):
+            return None
+        if self.dependency and tx.get(
+            "input_fingerprint_s"
+        ) != self.dependency.fingerprint(granule["date_dt"]):
             return None
         if not self.usable_output_exists(granule, grid_name, field):
             return None
@@ -942,6 +1015,7 @@ class TxJobFactory(baseclasses.Dataset):
             "transformation_checksum_s": file_utils.md5(output_path),
             "transformation_version_f": self.t_version,
             "error_message_s": "",
+            **self._fingerprint_update(granule, atomic=False),
         }
 
         # commit=False: these are written in bulk from get_tx_jobs (one per missing

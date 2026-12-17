@@ -101,6 +101,9 @@ def get_datasets() -> pd.DataFrame:
         "n_granules_failed_i",
         "harvester_type_s",
         "ecco_variable_s",
+        "waiting_on_s",
+        "waiting_granules_i",
+        "dependency_coverage_end_dt",
     ]:
         if col not in df.columns:
             df[col] = None

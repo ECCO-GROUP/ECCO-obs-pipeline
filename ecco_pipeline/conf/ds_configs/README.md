@@ -94,6 +94,7 @@ notes: ""
 - `dims` is the size of longitude or x coordinate, latitude or y coordinate
 - `proj_info` contains projection information used by pyresample
 - `notes` is an optional string to include in global metadata in output files
+- `requires` is an optional list of inputs a granule needs before it can be transformed. The only value is `merra2_slp`: granules past the MERRA2 store's coverage wait instead of failing, and a reissued MERRA2 day re-transforms the granules that read it. See `docs/adr/0004-merra2-native-store.md`.
 
 ## Aggregation
 This section contains fields required for aggregating data.

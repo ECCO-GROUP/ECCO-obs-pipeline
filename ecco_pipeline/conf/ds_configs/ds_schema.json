@@ -74,6 +74,14 @@
                 "original_dataset_doi": {
                     "type": "string"
                 },
+                "requires": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": ["merra2_slp"]
+                    },
+                    "description": "Upstream inputs the transformation reads. Granules past an input's coverage are held, not failed."
+                },
                 "t_version": {
                     "type": "number"
                 },
@@ -205,6 +213,7 @@
                 "proj_info",
                 "proj_info_nh",
                 "proj_info_sh",
+                "requires",
                 "source_type",
                 "time_bounds_var",
                 "user"
