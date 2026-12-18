@@ -9,6 +9,9 @@ import unittest
 from datetime import datetime
 from unittest.mock import MagicMock, patch, Mock
 
+import numpy as np
+import xarray as xr
+
 from harvesters.cmr_harvester import CMR_Harvester, harvester
 from harvesters.enumeration.cmr_enumerator import CMRGranule
 from tests.conftest import make_mock_download_response
@@ -367,6 +370,52 @@ class CMRHarvesterFunctionTestCase(unittest.TestCase):
                     harvester(config)
                     mock_fetch.assert_called_once()
 
+    def test_harvester_function_atl21_v004_daily(
+        self, mock_cmr_query, mock_count, mock_update, mock_solr_query
+    ):
+        """ATL21_V004_daily ships monthly files and must be sliced into daily Granules."""
+        mock_solr_query.return_value = []
+        mock_query_instance = MagicMock()
+        mock_query_instance.query.return_value = []
+        mock_cmr_query.return_value = mock_query_instance
+        mock_response = Mock()
+        mock_response.status_code = 200
+        mock_update.return_value = mock_response
+
+        config = get_mock_config()
+        config["ds_name"] = "ATL21_V004_daily"
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with patch("harvesters.harvesterclasses.OUTPUT_DIR", tmpdir):
+                with patch.object(CMR_Harvester, "fetch_atl_daily") as mock_daily:
+                    with patch.object(CMR_Harvester, "fetch") as mock_plain:
+                        harvester(config)
+                        mock_daily.assert_called_once()
+                        mock_plain.assert_not_called()
+
+    def test_harvester_function_atl21_v004_monthly_uses_plain_fetch(
+        self, mock_cmr_query, mock_count, mock_update, mock_solr_query
+    ):
+        """The monthly product keeps one Granule per monthly file."""
+        mock_solr_query.return_value = []
+        mock_query_instance = MagicMock()
+        mock_query_instance.query.return_value = []
+        mock_cmr_query.return_value = mock_query_instance
+        mock_response = Mock()
+        mock_response.status_code = 200
+        mock_update.return_value = mock_response
+
+        config = get_mock_config()
+        config["ds_name"] = "ATL21_V004_monthly"
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with patch("harvesters.harvesterclasses.OUTPUT_DIR", tmpdir):
+                with patch.object(CMR_Harvester, "fetch_atl_daily") as mock_daily:
+                    with patch.object(CMR_Harvester, "fetch") as mock_plain:
+                        harvester(config)
+                        mock_plain.assert_called_once()
+                        mock_daily.assert_not_called()
+
     def test_harvester_function_tellus_grac_grfo(
         self, mock_cmr_query, mock_count, mock_update, mock_solr_query
     ):
@@ -478,6 +527,102 @@ class CMRHarvesterSpecialFetchTestCase(unittest.TestCase):
 
                 # Should only download the end-of-month file
                 self.assertEqual(mock_requests.call_count, 1)
+
+
+def write_atl21_monthly(path, days):
+    """Minimal ATL21 file: root grid_x/grid_y/crs, a monthly group, and daily/dayNN groups
+    whose mean_ssha equals the day number so a slice from the wrong group is visible."""
+    import netCDF4
+
+    nx, ny = 3, 2
+    with netCDF4.Dataset(path, "w") as nc:
+        nc.createDimension("x", nx)
+        nc.createDimension("y", ny)
+        nc.createVariable("grid_x", "f8", ("x",))[:] = np.arange(nx)
+        nc.createVariable("grid_y", "f8", ("y",))[:] = np.arange(ny)
+        nc.createVariable("crs", "i4")
+        monthly = nc.createGroup("monthly")
+        monthly.createVariable("mean_ssha", "f8", ("y", "x"))[:] = np.full(
+            (ny, nx), -1.0
+        )
+        daily = nc.createGroup("daily")
+        for day in days:
+            g = daily.createGroup(f"day{day:02d}")
+            g.createDimension("t", 1)
+            # delta_time is seconds since 2018-01-01, the ATLAS epoch.
+            beg = g.createVariable("delta_time_beg", "f8", ("t",))
+            end = g.createVariable("delta_time_end", "f8", ("t",))
+            beg.units = end.units = "seconds since 2018-01-01"
+            start = (datetime(2022, 2, day) - datetime(2018, 1, 1)).total_seconds()
+            beg[:] = [start]
+            end[:] = [start + 86399]
+            g.createVariable("mean_ssha", "f8", ("y", "x"))[:] = np.full(
+                (ny, nx), float(day)
+            )
+
+
+class ATLDailyFetchTestCase(unittest.TestCase):
+    @patch("harvesters.harvesterclasses.solr_utils.solr_update")
+    @patch("harvesters.harvesterclasses.solr_utils.solr_query", return_value=[])
+    @patch("harvesters.cmr_harvester.CMRQuery")
+    def test_atl21_monthly_file_becomes_one_granule_per_day(
+        self, mock_cmr_query, _mock_solr_query, mock_solr_update
+    ):
+        """Days present in the file become daily Granules holding that day's values; a day
+        absent from the file gets no Granule, and the monthly group is never used."""
+        filename = "ATL21-01_20220201012600_06231401_004_01.h5"
+        cmr_granule = create_mock_cmr_granule(filename, datetime(2022, 3, 1))
+        mock_cmr_query.return_value.query.return_value = [cmr_granule]
+
+        config = get_mock_config()
+        config.update(
+            ds_name="ATL21_V004_daily",
+            start="20220101T00:00:00Z",
+            end="20221231T00:00:00Z",
+            filename_date_fmt="%Y%m%d",
+            filename_date_regex=r"\d{8}",
+            hemi_pattern={"north": "ATL21-01", "south": "ATL21-02"},
+        )
+        config["fields"][0]["name"] = "mean_ssha"
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with patch("harvesters.harvesterclasses.OUTPUT_DIR", tmpdir):
+                h = CMR_Harvester(config)
+                local_fp = os.path.join(h.target_dir, "2022", filename)
+                os.makedirs(os.path.dirname(local_fp))
+                write_atl21_monthly(local_fp, days=[1, 2, 15])
+                # Newer than the CMR mod time, so no download is attempted.
+                os.utime(local_fp, (datetime(2022, 4, 1).timestamp(),) * 2)
+
+                h.fetch_atl_daily()
+
+                docs = {
+                    d["filename_s"]: d
+                    for call in mock_solr_update.call_args_list
+                    for d in call.args[0]
+                    if d.get("type_s") == "granule" and d.get("harvest_success_b")
+                }
+                self.assertEqual(
+                    sorted(docs),
+                    [
+                        "ATL21-01_20220201_004_01.nc",
+                        "ATL21-01_20220202_004_01.nc",
+                        "ATL21-01_20220215_004_01.nc",
+                    ],
+                )
+                self.assertEqual(
+                    docs["ATL21-01_20220215_004_01.nc"]["date_dt"],
+                    "2022-02-15T00:00:00Z",
+                )
+                for day in (1, 2, 15):
+                    path = os.path.join(
+                        h.target_dir, "2022", f"ATL21-01_202202{day:02d}_004_01.nc"
+                    )
+                    with xr.open_dataset(path) as ds:
+                        np.testing.assert_array_equal(ds.mean_ssha.values, float(day))
+                        self.assertEqual(
+                            str(ds.time.values[0])[:10], f"2022-02-{day:02d}"
+                        )
 
 
 @patch("harvesters.harvesterclasses.solr_utils.solr_update")

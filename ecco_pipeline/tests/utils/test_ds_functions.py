@@ -358,3 +358,24 @@ class PosttransformationFuncsTestCase(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ATLDailyConfigTestCase(unittest.TestCase):
+    def test_daily_atl_configs_do_not_read_the_monthly_group(self):
+        """ATL20_V004_monthly opens group="monthly". A daily config using it transforms the
+        monthly mean under a daily date, because its daily Granules already hold one day's
+        fields at the file root."""
+        import glob
+        import os
+
+        import yaml
+
+        conf_dir = os.path.join(
+            os.path.dirname(__file__), "..", "..", "conf", "ds_configs"
+        )
+        daily = [p for p in glob.glob(os.path.join(conf_dir, "ATL2*_daily.yaml"))]
+        self.assertTrue(daily)
+        for path in daily:
+            with open(path) as f:
+                config = yaml.safe_load(f)
+            self.assertIsNone(config.get("preprocessing"), os.path.basename(path))

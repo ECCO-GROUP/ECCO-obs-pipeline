@@ -438,3 +438,35 @@ class HarvesterTestCase(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_drain_futures_workers_do_not_print_hdf5_diagnostics(tmp_path, capfd):
+    """Fetchers that write netCDF from a worker (the ATL daily slicer) printed a 25-line
+    HDF5-DIAG trace per new file for netCDF-C's existence probe."""
+    import ctypes
+
+    import netCDF4  # noqa: F401
+    import numpy as np
+    import pytest
+    import xarray as xr
+
+    try:
+        ctypes.CDLL(None).H5Eset_auto2
+    except AttributeError:
+        pytest.skip("HDF5 loaded privately; the quieting is a documented no-op here")
+
+    def write(name):
+        xr.Dataset({"a": ("x", np.zeros(3))}).to_netcdf(
+            tmp_path / name, engine="netcdf4"
+        )
+        return []
+
+    harvester = Mock(spec=Harvester)
+    harvester.max_workers = 1
+    harvester.ds_name = "TEST"
+    harvester._pending_solr_docs = []
+    harvester._pending_lock = __import__("threading").Lock()
+    Harvester.drain_futures(harvester, write, [("a.nc",), ("b.nc",)])
+
+    assert (tmp_path / "b.nc").exists()
+    assert "HDF5-DIAG" not in capfd.readouterr().err

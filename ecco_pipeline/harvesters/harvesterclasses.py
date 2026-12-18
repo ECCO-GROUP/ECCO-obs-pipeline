@@ -286,7 +286,9 @@ class Harvester(Dataset):
 
         total = len(to_process)
         completed = 0
-        with ThreadPoolExecutor(max_workers=max_workers) as executor:
+        with ThreadPoolExecutor(
+            max_workers=max_workers, initializer=file_utils.quiet_hdf5_errors
+        ) as executor:
             futures = [executor.submit(process_granule, *args) for args in to_process]
             for future in as_completed(futures):
                 docs = future.result()

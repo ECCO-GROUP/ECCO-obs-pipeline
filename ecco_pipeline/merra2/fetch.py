@@ -25,6 +25,7 @@ import xarray as xr
 
 from merra2 import config, store
 from utils.pipeline_utils import solr_utils
+from utils.pipeline_utils.file_utils import quiet_hdf5_errors as _quiet_hdf5_errors
 
 logger = logging.getLogger("pipeline")
 
@@ -37,29 +38,6 @@ SOLR_BATCH = 200
 # HDF5 (under netCDF4/xarray) is not thread-safe. Downloads run in parallel threads; every
 # netCDF open and write goes through this lock.
 _NC_LOCK = threading.Lock()
-
-
-def _quiet_hdf5_errors() -> None:
-    """
-    Turn off HDF5's automatic error printing in the calling thread.
-
-    netCDF-C turns it off only in the thread that loads the library, so every file created
-    from a worker thread prints a 25-line HDF5-DIAG trace for the "does this file exist yet"
-    probe that precedes the create. The write succeeds; a 2500-day sync buries its real
-    errors under 60,000 such lines. Errors still reach Python as exceptions through
-    netCDF-C's return codes; only the stderr print goes. A no-op where the symbol is not
-    reachable, which costs the noise, nothing else.
-    """
-    import ctypes
-
-    import netCDF4  # noqa: F401  # loads the HDF5 that netCDF-C uses, so the symbol resolves
-
-    try:
-        set_auto = ctypes.CDLL(None).H5Eset_auto2
-    except (OSError, AttributeError):
-        return
-    set_auto.argtypes = [ctypes.c_int64, ctypes.c_void_p, ctypes.c_void_p]
-    set_auto(0, None, None)  # H5E_DEFAULT, no handler
 
 
 @dataclass
