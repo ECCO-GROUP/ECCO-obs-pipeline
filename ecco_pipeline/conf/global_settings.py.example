@@ -11,6 +11,15 @@ ROOT_DIR = os.path.realpath(os.path.join(os.path.dirname(__file__), '..'))
 OUTPUT_DIR = Path('/path/to/output/directory')
 GRIDS = ['ECCO_llc90']
 
+# MERRA2 store for the NASA-SSH inverse barometer, maintained by the pipeline's merra2 step:
+# daily native-grid SLP (about 3 GB per year compressed), the FROCEAN constants, and the fixed
+# air-tide climatology. Needs an Earthdata login in ~/.netrc with the "NASA GESDISC DATA
+# ARCHIVE" application authorised. Not published and not in git; rebuildable from public
+# MERRA2 with `python -m merra2 sync` then `python -m merra2 build-climatology`.
+MERRA2_DIR = Path('/path/to/merra2')
+# First day the store holds. The along-track record starts in late 1992.
+# MERRA2_START = datetime(1992, 1, 1)
+
 SOLR_HOST = 'http://localhost:8983/solr/'
 SOLR_COLLECTION = 'ecco_datasets'
 

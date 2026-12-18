@@ -8,6 +8,7 @@ Unit tests for the ECCO observation pipeline.
 - `transformations/` - Unit tests for grid transformation classes
 - `aggregations/` - Unit tests for temporal aggregation classes
 - `utils/` - Unit tests for utility modules (records, ds_functions, transformation_utils)
+- `merra2/` - Unit tests for the MERRA2 SLP store, the air-tide climatology and the native-grid IB, on a tiny synthetic grid
 - `conftest.py` - Shared pytest fixtures
 
 Visual validation notebooks are located in `ecco_pipeline/validation/`.

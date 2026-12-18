@@ -85,7 +85,7 @@ def create_parser() -> argparse.Namespace:
             help="Specify the step option",
             type=str,
             default="all",
-            choices=["harvest", "transform", "aggregate", "all"],
+            choices=["merra2", "harvest", "transform", "aggregate", "all"],
         )
         args = parser.parse_args()
 
@@ -310,6 +310,42 @@ def run_aggregation(datasets: List[str]) -> List[StageResult]:
     return results
 
 
+def needs_merra2(datasets: List[str]) -> bool:
+    """Whether any dataset in this run declares ``requires: [merra2_slp]``."""
+    for ds in datasets:
+        with open(Path(f"conf/ds_configs/{ds}.yaml"), "r") as stream:
+            if "merra2_slp" in (yaml.load(stream, yaml.Loader).get("requires") or []):
+                return True
+    return False
+
+
+def run_merra2() -> List[StageResult]:
+    """
+    Bring the MERRA2 SLP store up to date. Runs before any dataset step, because the
+    transformations that need it decide which granules to hold back from what it reaches.
+    A failure here is recorded but does not stop the run: dependent granules simply keep
+    waiting at the coverage already on disk.
+    """
+    from merra2 import fetch, store
+
+    started = time.monotonic()
+    try:
+        logger.info("Beginning MERRA2 SLP sync")
+        status = fetch.sync()
+        logger.info(f"MERRA2 sync complete. {status}")
+        return [
+            StageResult(
+                dataset=store.DATASET,
+                stage="merra2",
+                status_text=status,
+                duration_s=time.monotonic() - started,
+            )
+        ]
+    except Exception as e:
+        logger.exception(f"MERRA2 sync failed. {e}")
+        return [_failed_result(store.DATASET, "merra2", started, e)]
+
+
 def start_pipeline(args: argparse.Namespace) -> List[StageResult]:
     if args.dataset:
         datasets = [args.dataset]
@@ -323,13 +359,17 @@ def start_pipeline(args: argparse.Namespace) -> List[StageResult]:
         )
 
     results = []
-    if args.step == "harvest":
+    if args.step == "merra2":
+        results += run_merra2()
+    elif args.step == "harvest":
         results += run_harvester(datasets)
     elif args.step == "transform":
         results += run_transformation(datasets)
     elif args.step == "aggregate":
         results += run_aggregation(datasets)
     else:
+        if needs_merra2(datasets):
+            results += run_merra2()
         results += run_harvester(datasets)
         results += run_transformation(datasets)
         results += run_aggregation(datasets)

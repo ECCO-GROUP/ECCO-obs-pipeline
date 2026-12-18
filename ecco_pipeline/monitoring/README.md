@@ -61,6 +61,15 @@ worker killed outright, which dies before writing its result doc. They are repor
 never drive the exit code, since recoverable conditions are logged at ERROR level in
 places.
 
+## Waiting is not failing
+
+A dataset with `requires: [merra2_slp]` holds granules that MERRA2 does not yet cover. They
+get no transformation doc, so they never count as failures. The transformation status text
+ends with `N granule(s) waiting on MERRA2 SLP (reaches ...)`, and the dataset doc carries
+`waiting_on_s`, `waiting_granules_i` and `dependency_coverage_end_dt`, which the Dataset
+Inspector shows as a banner. The `merra2` stage counts its own `merra2_day` docs like any
+other stage, so a failed MERRA2 download is a failure while a held granule is not.
+
 ## Notifications
 
 ```

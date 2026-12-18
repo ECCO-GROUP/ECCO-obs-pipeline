@@ -1,6 +1,7 @@
 """
 Dataset Inspector view — select a dataset, all panels auto-populate.
 """
+
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
@@ -16,6 +17,7 @@ MISSING_COLOR = "#B0BEC5"
 # ---------------------------------------------------------------------------
 # Harvest panel
 # ---------------------------------------------------------------------------
+
 
 def _harvest_panel(ds_name: str, compact: bool = False):
     if compact:
@@ -41,21 +43,29 @@ def _harvest_panel(ds_name: str, compact: bool = False):
     if compact:
         c1, c2 = st.columns(2)
         c1.metric("Granules", total)
-        c2.metric("Failed", failed, delta=f"-{failed}" if failed else None, delta_color="inverse")
+        c2.metric(
+            "Failed",
+            failed,
+            delta=f"-{failed}" if failed else None,
+            delta_color="inverse",
+        )
         st.caption(f"Latest: {latest_date}")
     else:
         c1, c2, c3, c4 = st.columns(4)
         c1.metric("Total granules", total)
         c2.metric("Successful", success)
-        c3.metric("Failed", failed, delta=f"-{failed}" if failed else None, delta_color="inverse")
+        c3.metric(
+            "Failed",
+            failed,
+            delta=f"-{failed}" if failed else None,
+            delta_color="inverse",
+        )
         c4.metric("Latest granule date", latest_date)
 
     # Timeline: one bar per date coloured by outcome
     granules["date"] = granules["date_dt"].dt.date
     daily = (
-        granules.groupby(["date", "harvest_success_b"])
-        .size()
-        .reset_index(name="count")
+        granules.groupby(["date", "harvest_success_b"]).size().reset_index(name="count")
     )
     daily["status"] = daily["harvest_success_b"].map({True: "Success", False: "Failed"})
     color_map = {"Success": SUCCESS_COLOR, "Failed": FAIL_COLOR}
@@ -87,7 +97,9 @@ def _harvest_panel(ds_name: str, compact: bool = False):
     # Failed granules table
     failures = granules[~granules["harvest_success_b"]][
         ["date_dt", "filename_s", "error_message_s"]
-    ].rename(columns={"date_dt": "Date", "filename_s": "File", "error_message_s": "Error"})
+    ].rename(
+        columns={"date_dt": "Date", "filename_s": "File", "error_message_s": "Error"}
+    )
     failures["Date"] = failures["Date"].dt.date
 
     if not failures.empty:
@@ -98,6 +110,7 @@ def _harvest_panel(ds_name: str, compact: bool = False):
 # ---------------------------------------------------------------------------
 # Transformation panel
 # ---------------------------------------------------------------------------
+
 
 def _transformation_panel(ds_name: str, compact: bool = False):
     if compact:
@@ -117,14 +130,24 @@ def _transformation_panel(ds_name: str, compact: bool = False):
     if compact:
         c1, c2 = st.columns(2)
         c1.metric("Runs", total)
-        c2.metric("Failed", failed, delta=f"-{failed}" if failed else None, delta_color="inverse")
+        c2.metric(
+            "Failed",
+            failed,
+            delta=f"-{failed}" if failed else None,
+            delta_color="inverse",
+        )
         rate = (success / total * 100) if total else 0
         st.caption(f"Success rate: {rate:.0f}%")
     else:
         c1, c2, c3 = st.columns(3)
         c1.metric("Total", total)
         c2.metric("Successful", success)
-        c3.metric("Failed", failed, delta=f"-{failed}" if failed else None, delta_color="inverse")
+        c3.metric(
+            "Failed",
+            failed,
+            delta=f"-{failed}" if failed else None,
+            delta_color="inverse",
+        )
 
     # Per-grid × per-field success rate heatmap
     if "grid_name_s" in tx.columns and "field_s" in tx.columns:
@@ -134,7 +157,9 @@ def _transformation_panel(ds_name: str, compact: bool = False):
             .reset_index()
         )
         pivot["success_rate"] = (pivot["success"] / pivot["total"] * 100).round(1)
-        heatmap_data = pivot.pivot(index="grid_name_s", columns="field_s", values="success_rate")
+        heatmap_data = pivot.pivot(
+            index="grid_name_s", columns="field_s", values="success_rate"
+        )
 
         heatmap_kwargs = dict(
             z=heatmap_data.values,
@@ -169,10 +194,14 @@ def _transformation_panel(ds_name: str, compact: bool = False):
     # Failed transformations
     failures = tx[~tx["success_b"]][
         ["date_dt", "grid_name_s", "field_s", "error_message_s"]
-    ].rename(columns={
-        "date_dt": "Date", "grid_name_s": "Grid",
-        "field_s": "Field", "error_message_s": "Error",
-    })
+    ].rename(
+        columns={
+            "date_dt": "Date",
+            "grid_name_s": "Grid",
+            "field_s": "Field",
+            "error_message_s": "Error",
+        }
+    )
     failures["Date"] = failures["Date"].dt.date
 
     if not failures.empty:
@@ -184,10 +213,14 @@ def _transformation_panel(ds_name: str, compact: bool = False):
     has_msg = tx["error_message_s"].fillna("").astype(str).str.strip().ne("")
     warnings = tx[tx["success_b"] & has_msg][
         ["date_dt", "grid_name_s", "field_s", "error_message_s"]
-    ].rename(columns={
-        "date_dt": "Date", "grid_name_s": "Grid",
-        "field_s": "Field", "error_message_s": "Message",
-    })
+    ].rename(
+        columns={
+            "date_dt": "Date",
+            "grid_name_s": "Grid",
+            "field_s": "Field",
+            "error_message_s": "Message",
+        }
+    )
     warnings["Date"] = warnings["Date"].dt.date
 
     if not warnings.empty:
@@ -198,6 +231,7 @@ def _transformation_panel(ds_name: str, compact: bool = False):
 # ---------------------------------------------------------------------------
 # Aggregation panel
 # ---------------------------------------------------------------------------
+
 
 def _aggregation_panel(ds_name: str, compact: bool = False):
     if compact:
@@ -217,25 +251,41 @@ def _aggregation_panel(ds_name: str, compact: bool = False):
     if compact:
         c1, c2 = st.columns(2)
         c1.metric("Runs", total)
-        c2.metric("Failed", failed, delta=f"-{failed}" if failed else None, delta_color="inverse")
-        last_run = pd.to_datetime(agg.get("aggregation_time_dt"), errors="coerce", utc=True).max()
+        c2.metric(
+            "Failed",
+            failed,
+            delta=f"-{failed}" if failed else None,
+            delta_color="inverse",
+        )
+        last_run = pd.to_datetime(
+            agg.get("aggregation_time_dt"), errors="coerce", utc=True
+        ).max()
         last_str = "—" if pd.isna(last_run) else str(last_run)[:10]
         st.caption(f"Latest: {last_str}")
     else:
         c1, c2, c3 = st.columns(3)
         c1.metric("Total", total)
         c2.metric("Successful", success)
-        c3.metric("Failed", failed, delta=f"-{failed}" if failed else None, delta_color="inverse")
+        c3.metric(
+            "Failed",
+            failed,
+            delta=f"-{failed}" if failed else None,
+            delta_color="inverse",
+        )
 
     # Coverage strip: one row per (grid, field), one cell per year.
     needed = {"grid_name_s", "field_s", "year_i"}
     if needed.issubset(agg.columns):
         valid = agg.dropna(subset=["year_i"]).copy()
         valid["year_i"] = valid["year_i"].astype(int)
-        valid["gf"] = valid["grid_name_s"].astype(str) + " / " + valid["field_s"].astype(str)
+        valid["gf"] = (
+            valid["grid_name_s"].astype(str) + " / " + valid["field_s"].astype(str)
+        )
 
         if not valid.empty:
-            all_years = list(range(int(valid["year_i"].min()), int(valid["year_i"].max()) + 1))
+            all_years = list(
+                range(int(valid["year_i"].min()), int(valid["year_i"].max()) + 1)
+            )
             gfs = sorted(valid["gf"].unique())
 
             z, hover = [], []
@@ -265,13 +315,18 @@ def _aggregation_panel(ds_name: str, compact: bool = False):
                     y=gfs,
                     customdata=hover,
                     colorscale=[
-                        [0.0, FAIL_COLOR], [0.49, FAIL_COLOR],
-                        [0.5, MISSING_COLOR], [0.51, MISSING_COLOR],
-                        [0.52, SUCCESS_COLOR], [1.0, SUCCESS_COLOR],
+                        [0.0, FAIL_COLOR],
+                        [0.49, FAIL_COLOR],
+                        [0.5, MISSING_COLOR],
+                        [0.51, MISSING_COLOR],
+                        [0.52, SUCCESS_COLOR],
+                        [1.0, SUCCESS_COLOR],
                     ],
                     showscale=False,
-                    zmin=0, zmax=1,
-                    xgap=1, ygap=4,
+                    zmin=0,
+                    zmax=1,
+                    xgap=1,
+                    ygap=4,
                     hovertemplate="%{y}<br>%{x}: %{customdata}<extra></extra>",
                 )
             )
@@ -298,16 +353,26 @@ def _aggregation_panel(ds_name: str, compact: bool = False):
                 summary_rows = []
                 for gf in gfs:
                     sub = valid[valid["gf"] == gf]
-                    last_run = pd.to_datetime(sub.get("aggregation_time_dt"), errors="coerce", utc=True).max()
-                    summary_rows.append({
-                        "Grid / Field": gf,
-                        "Span": f"{int(sub['year_i'].min())} – {int(sub['year_i'].max())}",
-                        "Years": int(sub["year_i"].nunique()),
-                        "Successful": int(sub["aggregation_success_b"].sum()),
-                        "Failed": int((~sub["aggregation_success_b"]).sum()),
-                        "Last run": "—" if pd.isna(last_run) else str(last_run)[:19],
-                    })
-                st.dataframe(pd.DataFrame(summary_rows), use_container_width=True, hide_index=True)
+                    last_run = pd.to_datetime(
+                        sub.get("aggregation_time_dt"), errors="coerce", utc=True
+                    ).max()
+                    summary_rows.append(
+                        {
+                            "Grid / Field": gf,
+                            "Span": f"{int(sub['year_i'].min())} – {int(sub['year_i'].max())}",
+                            "Years": int(sub["year_i"].nunique()),
+                            "Successful": int(sub["aggregation_success_b"].sum()),
+                            "Failed": int((~sub["aggregation_success_b"]).sum()),
+                            "Last run": "—"
+                            if pd.isna(last_run)
+                            else str(last_run)[:19],
+                        }
+                    )
+                st.dataframe(
+                    pd.DataFrame(summary_rows),
+                    use_container_width=True,
+                    hide_index=True,
+                )
 
     if compact:
         return
@@ -315,10 +380,14 @@ def _aggregation_panel(ds_name: str, compact: bool = False):
     # Failed aggregations
     failures = agg[~agg["aggregation_success_b"]][
         ["year_i", "grid_name_s", "field_s", "error_message_s"]
-    ].rename(columns={
-        "year_i": "Year", "grid_name_s": "Grid",
-        "field_s": "Field", "error_message_s": "Error",
-    })
+    ].rename(
+        columns={
+            "year_i": "Year",
+            "grid_name_s": "Grid",
+            "field_s": "Field",
+            "error_message_s": "Error",
+        }
+    )
 
     if not failures.empty:
         with st.expander(f"Failed aggregations ({len(failures)})", expanded=True):
@@ -328,6 +397,7 @@ def _aggregation_panel(ds_name: str, compact: bool = False):
 # ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
+
 
 def render(datasets_df: pd.DataFrame):
     st.header("Dataset Inspector")
@@ -363,8 +433,20 @@ def render(datasets_df: pd.DataFrame):
 
         c1, c2, c3 = st.columns(3)
         c1.markdown(f"**Harvest status:** {_fmt_str(r.get('harvest_status_s'))}")
-        c2.markdown(f"**Transform status:** {_fmt_str(r.get('transformation_status_s'))}")
-        c3.markdown(f"**Aggregation status:** {_fmt_str(r.get('aggregation_status_s'))}")
+        c2.markdown(
+            f"**Transform status:** {_fmt_str(r.get('transformation_status_s'))}"
+        )
+        c3.markdown(
+            f"**Aggregation status:** {_fmt_str(r.get('aggregation_status_s'))}"
+        )
+
+        waiting = r.get("waiting_granules_i")
+        if not pd.isna(waiting) and waiting:
+            # Held granules are not failures: they transform once the input catches up.
+            st.info(
+                f"Waiting on {_fmt_str(r.get('waiting_on_s'))}: {int(waiting)} granule(s), "
+                f"input reaches {_fmt_dt(r.get('dependency_coverage_end_dt'))}"
+            )
 
         st.caption(
             f"Last harvest: {_fmt_dt(r.get('last_checked_dt'))}  |  "

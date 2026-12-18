@@ -19,7 +19,7 @@ A grid transformation occurs for a single data granule to a single target grid f
 
 3. Apply arbitrary number of postprocessing functions to the data. ex: converting units
 
-4. Metadata is set, the transformed netCDF is saved, and its checksum is computed. The worker returns a `TxResult` record for the parent to persist to Solr — the worker itself writes nothing to Solr.
+4. Metadata is set, the transformed netCDF is saved, and its checksum is computed. Source attributes a pre-transformation wrote to record its inputs (`merra2_*`, `ib_*`, `air_tide_*`, `atmospheric_correction`) are copied to the output's global attributes. The worker returns a `TxResult` record for the parent to persist to Solr — the worker itself writes nothing to Solr.
 
 If an error occurs during the transformation process, an "empty record" is saved instead. Worker exceptions are captured and returned as a per-granule status marker rather than being silently dropped, so one bad granule no longer aborts the rest of the batch and failures are surfaced in the run's `N of M granules failed` summary.
 

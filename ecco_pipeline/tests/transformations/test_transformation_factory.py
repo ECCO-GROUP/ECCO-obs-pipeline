@@ -1046,6 +1046,17 @@ class OutputFileTrustTestCase(unittest.TestCase):
         )
         self.assertFalse(self._usable(factory))
 
+    def test_failed_pre_transformation_placeholder_is_rejected(self):
+        """A PretransformationError (e.g. MERRA2 not yet available) writes a placeholder
+        whose note carries the reason after a fixed prefix. It must still be rejected, or
+        losing the Solr doc would turn a waiting granule into a permanent empty success."""
+        factory = self._factory()
+        self._write_output(
+            self.output,
+            empty_record_note="Pre-transformation failed: MERRA2 2026 reaches 2026-08-01",
+        )
+        self.assertFalse(self._usable(factory))
+
     def test_missing_field_empty_record_is_accepted(self):
         """The 'field missing from source data' empty record sets mapping_success=True
         on purpose — an empty record is the accepted output for a field the source does

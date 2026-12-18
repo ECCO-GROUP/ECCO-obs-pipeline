@@ -43,7 +43,18 @@ and naming it in the config — no changes to the transformation code.
   netCDF group, merging variables) before anything else.
 - **`PretransformationFuncs`** — run on the source `xr.Dataset` before mapping, typically
   to mask flagged/invalid data to NaN (e.g. `NASA_SSH_mask_nasa_flag`, the sea-ice QA
-  maskers).
+  maskers), or to apply a correction (`NASA_SSH_apply_dac_merra2_ib`).
+
+  Two failure policies. By default an exception is logged and swallowed, and mapping
+  continues: right for a masker, since a failed mask leaves the data unmasked. A function
+  that *applies* a correction must instead raise **`PretransformationError`**, which
+  `call_function` re-raises and `transform` turns into an empty record with
+  `success=False` — so `need_to_update()` retries the granule rather than writing values
+  that silently lack a correction the config says they carry.
+
+  A function that mutates `ds` in place needs a guard attribute (see `_merra2_ib_applied`):
+  the same `ds` is reused across grids and a function listed on several fields runs once per
+  field, so a non-idempotent correction would otherwise be applied repeatedly.
 - **`PosttransformationFuncs`** — run on the transformed `xr.DataArray` after mapping,
   typically unit conversions or time fixes.
 
@@ -53,6 +64,31 @@ Output-record construction and serialization: `make_empty_record()` builds a tar
 DataArray for a date/grid (the template every transformation fills and the fallback on
 failure), `TimeBound` centers a record's time within its averaging period, and
 `save_netcdf()` / `save_binary()` write the results.
+
+## `merra2_ib.py`
+
+The inverse barometer for `NASA_SSH_apply_dac_merra2_ib`: `-(P - P_ref)/(rho g)` from hourly
+native-grid MERRA2 sea level pressure, with the solar air tide removed from the field before
+sampling. Reads the store the pipeline's `merra2` step maintains (`ecco_pipeline/merra2/`):
+daily SLP files, the FROCEAN constants, and the fixed air-tide climatology. Background in
+`docs/adr/0003-merra2-inverse-barometer.md`; the store, the climatology and the native grid in
+`docs/adr/0004-merra2-native-store.md`.
+
+Things that are easy to get wrong:
+
+- **The tide comes off the field, not the IB.** Subtracting from the per-sample IB would leave
+  `P_ref` carrying a tide the local pressure no longer has: a spurious globally uniform
+  oscillation.
+- **The tide is evaluated at the hour of the record's own calendar year**, the same index the
+  climatology was fitted on (`climatology.year_hours`). The design's annual terms use
+  `HOURS_PER_YEAR`, so the index resets each 1 January in both the fit and the evaluation.
+- **A granule reads its day and the next.** The record after 23:00Z lives in the next day's
+  file; `inputs_for` names both, and the transformation factory's fingerprint covers both.
+- **Longitude wraps** in `_bilinear`: the grid starts at -180 and does not repeat 180.
+
+Per-worker caches (a few days of SLP, the weights, the climatology) follow the module-level-dict
+pattern of `_grid_ds_cache` in `transformations/grid_transformation.py`; `clear_caches()` is for
+tests.
 
 ## `llc_array_conversion.py`
 
