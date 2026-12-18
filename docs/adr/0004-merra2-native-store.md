@@ -2,7 +2,7 @@
 
 ## Status
 
-proposed. Supersedes the inputs, the per-year ancillary, the nearest-llc90-cell sampling and
+accepted. Supersedes the inputs, the per-year ancillary, the nearest-llc90-cell sampling and
 the fail-on-missing policy of [ADR 0003](0003-merra2-inverse-barometer.md). The IB formula, the
 air-tide removal from the field, and leaving M2 in are unchanged.
 
