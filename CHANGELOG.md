@@ -13,6 +13,8 @@ Version numbers follow [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.
 
 ## [Unreleased]
 
+## [v2.5.0] — 2026-12-18
+
 ### Features
 
 - **Per-grid dataset coverage**: `conf/grid_coverage.yaml` sets which datasets go to which grids,
@@ -45,6 +47,8 @@ Version numbers follow [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.
 - **RDEFT4 is no longer transformed to TPOSE.** Existing RDEFT4/TPOSE output and Solr documents
   are left in place; **remove them manually if wanted.**
 - A bare `--grids_to_use` now falls back to `GRIDS` instead of every grid in Solr.
+
+---
 
 ## [v2.4.0] — 2026-11-03
 
@@ -271,7 +275,8 @@ Named after the moon jellyfish (_Aurelia aurita_) — like the pipeline, it grac
 
 ---
 
-[Unreleased]: https://github.com/ECCO-GROUP/ECCO-obs-pipeline/compare/v2.4.0...HEAD
+[Unreleased]: https://github.com/ECCO-GROUP/ECCO-obs-pipeline/compare/v2.5.0...HEAD
+[v2.5.0]: https://github.com/ECCO-GROUP/ECCO-obs-pipeline/compare/v2.4.0...v2.5.0
 [v2.4.0]: https://github.com/ECCO-GROUP/ECCO-obs-pipeline/compare/v2.3.0...v2.4.0
 [v2.3.0]: https://github.com/ECCO-GROUP/ECCO-obs-pipeline/compare/v2.2.2...v2.3.0
 [v2.2.2]: https://github.com/ECCO-GROUP/ECCO-obs-pipeline/compare/v2.2.1...v2.2.2
