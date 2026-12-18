@@ -537,10 +537,7 @@ def harvester(config: dict) -> str:
 
     harvester = CMR_Harvester(config)
 
-    if (
-        harvester.ds_name == "ATL20_V004_daily"
-        or harvester.ds_name == "ATL21_V003_daily"
-    ):
+    if harvester.ds_name in ("ATL20_V004_daily", "ATL21_V004_daily"):
         harvester.fetch_atl_daily()
     elif harvester.ds_name == "TELLUS_GRAC-GRFO_MASCON_CRI_GRID_RL06.3_V4":
         harvester.fetch_tellus_grac_grfo()
