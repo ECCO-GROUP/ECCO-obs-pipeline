@@ -674,7 +674,7 @@ class TxJobFactory(baseclasses.Dataset):
         # tx fields are read here.
         solr_txs = solr_utils.solr_query(
             fq,
-            fl="id,pre_transformation_file_path_s,field_s,grid_name_s,success_b,transformation_version_f,origin_checksum_s,input_fingerprint_s",
+            fl="id,pre_transformation_file_path_s,field_s,grid_name_s,success_b,transformation_version_f,origin_checksum_s,input_fingerprint_s,transformation_file_path_s",
         )
         tx_dict = defaultdict(list)
         self.existing_tx_ids = {}
@@ -690,9 +690,16 @@ class TxJobFactory(baseclasses.Dataset):
         all_jobs = []
         reconstructed = 0
         recovered = []
+        stale = []
         for granule in self.harvested_granules:
             if self.dependency and not self.dependency.covers(granule["date_dt"]):
                 self.waiting_count += 1
+                stale.extend(
+                    tx
+                    for tx in tx_dict[granule["filename_s"]]
+                    if tx.get("transformation_version_f") != self.t_version
+                    and tx["grid_name_s"] in self.grids
+                )
                 continue
             grid_fields = {}
             for grid in self.grids:
@@ -739,6 +746,7 @@ class TxJobFactory(baseclasses.Dataset):
                 f"{self.waiting_count} granule(s) waiting on {self.dependency.name}, "
                 f"which reaches {self.dependency.coverage_end}"
             )
+        self.retire_stale_held(stale)
         self.record_recovered(recovered)
         if reconstructed or recovered:
             if reconstructed:
@@ -750,6 +758,27 @@ class TxJobFactory(baseclasses.Dataset):
             # batch now so the docs are searchable before pipeline_cleanup counts them.
             solr_utils.commit_solr()
         return all_jobs
+
+    def retire_stale_held(self, txs: list[dict]) -> None:
+        """
+        Delete the outputs and docs of held granules that were made at an older t_version.
+
+        After a version bump the covered days re-transform and the held ones cannot until
+        MERRA2 reaches them. Aggregation takes every successful doc regardless of version, so
+        keeping the old outputs would build one year from two methods; a gap at the end of
+        the record is the honest state until the held days transform.
+        """
+        if not txs:
+            return
+        for tx in txs:
+            path = tx.get("transformation_file_path_s")
+            if path and os.path.exists(path):
+                os.remove(path)
+        solr_utils.solr_update({"delete": [tx["id"] for tx in txs]})
+        logger.info(
+            f"Retired {len(txs)} transformation(s) of held granules made at an older "
+            f"t_version; they re-transform once {self.dependency.name} reaches them."
+        )
 
     def record_recovered(self, recovered: Iterable[tuple]) -> None:
         """

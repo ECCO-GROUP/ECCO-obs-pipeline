@@ -49,6 +49,8 @@ class TxResult:
 
 BINARY_DTYPE = "f4"
 NETCDF_FILL_VALUE = nc4.default_fillvals[BINARY_DTYPE]
+# Source-dataset attributes carried into each output; see merra2_ib.inverse_barometer_at.
+PROVENANCE_ATTR_PREFIXES = ("merra2_", "ib_", "air_tide_", "atmospheric_correction")
 
 # Per-process caches. Populated lazily by the first job to touch a given grid /
 # factors file in a worker, then reused for every subsequent granule that worker
@@ -474,6 +476,15 @@ class Transformation(Dataset):
                 "transformation_version": self.transformation_version,
                 "notes": self.note,
             }
+            # Inputs a pre-transformation built the values from (the MERRA2 days and their
+            # checksums), so the output can be traced back to them without the run's logs.
+            ds_meta.update(
+                {
+                    k: v
+                    for k, v in ds.attrs.items()
+                    if k.startswith(PROVENANCE_ATTR_PREFIXES)
+                }
+            )
 
             field_DS = field_DS.assign_attrs(ds_meta)
 

@@ -49,7 +49,10 @@ seasonal modulation over the complete years 1992-2025, written once to
 whose next midnight is past the store's coverage. It gets no transformation doc and no
 placeholder file, is counted as waiting in the status text and on the dataset doc, and
 transforms on the first run after coverage reaches it. `PretransformationError` stays as the
-guard for a real gap inside the record.
+guard for a real gap inside the record. A held granule's outputs from an older `t_version` are
+deleted with their docs: aggregation takes every successful doc whatever its version, so
+keeping them would build the last year from two IB methods, and a gap at the end of the record
+is visible where a mid-year change of method is not.
 
 **Reissued MERRA2 re-transforms automatically; the climatology is refit by hand.** Each
 transformation doc stores `input_fingerprint_s`, a hash of the checksums of the two MERRA2

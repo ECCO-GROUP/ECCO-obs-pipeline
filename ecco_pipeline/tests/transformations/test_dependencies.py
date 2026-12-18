@@ -100,17 +100,55 @@ def test_granules_past_coverage_are_held_not_dispatched():
     assert f.waiting_count == 2
 
 
-def _tx(day, fingerprint):
+def _tx(day, fingerprint, version=3.0, path=None, doc_id="t1", success=True):
     return {
-        "id": "t1",
+        "id": doc_id,
         "pre_transformation_file_path_s": f"/x/g_{day}.nc",
         "field_s": "ssha",
         "grid_name_s": "ECCO_llc90",
-        "success_b": True,
-        "transformation_version_f": 3.0,
+        "success_b": success,
+        "transformation_version_f": version,
         "origin_checksum_s": "src",
         "input_fingerprint_s": fingerprint,
+        "transformation_file_path_s": path or f"/out/{doc_id}.nc",
     }
+
+
+def test_held_granule_outputs_from_an_older_version_are_retired(tmp_path):
+    """
+    After a t_version bump the covered days re-transform and the held ones cannot, so
+    keeping the held days' old outputs would aggregate one year from two methods.
+    """
+    old_out = tmp_path / "old.nc"
+    old_out.write_text("x")
+    current_out = tmp_path / "current.nc"
+    current_out.write_text("x")
+    txs = [
+        _tx("2026-08-05", None, version=2.0, path=str(old_out), doc_id="old"),
+        _tx("2026-08-06", None, version=1.0, doc_id="placeholder", success=False),
+        _tx("2026-08-07", "fp", version=3.0, path=str(current_out), doc_id="current"),
+    ]
+    granules = [_granule("2026-08-05"), _granule("2026-08-06"), _granule("2026-08-07")]
+    f = _factory(dep(), granules, txs)
+    with patch("transformations.transformation_factory.solr_utils.solr_update") as upd:
+        assert _run_get_tx_jobs(f) == []
+    assert f.waiting_count == 3
+    assert upd.call_args.args[0] == {"delete": ["old", "placeholder"]}
+    assert not old_out.exists()
+    assert current_out.exists()
+
+
+def test_held_granules_retire_nothing_at_the_current_version_or_on_other_grids():
+    other_grid = _tx("2026-08-05", None, version=2.0, doc_id="llc270")
+    other_grid["grid_name_s"] = "ECCO_llc270"
+    f = _factory(
+        dep(),
+        [_granule("2026-08-05")],
+        [_tx("2026-08-05", "fp", version=3.0), other_grid],
+    )
+    with patch("transformations.transformation_factory.solr_utils.solr_update") as upd:
+        _run_get_tx_jobs(f)
+    upd.assert_not_called()
 
 
 def test_current_fingerprint_is_not_retransformed():

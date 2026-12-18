@@ -715,6 +715,26 @@ class PretransformationFailureTestCase(unittest.TestCase):
         self.assertTrue(np.any(real))
         self.assertNotIn("empty_record_note", field_DS[var].attrs)
 
+    @unittest.skipUnless(os.path.exists(_GRID_FILE), "ECCO_llc90 grid not present")
+    def test_merra2_provenance_reaches_the_output(self):
+        """The MERRA2 days and checksums an IB was built from are what make it reproducible."""
+
+        def tag(self, ds):
+            ds.attrs.update(
+                merra2_days="20200617,20200618",
+                merra2_slp_md5="a,b",
+                _merra2_ib_applied=1,
+                unrelated_source_attr="x",
+            )
+            return ds
+
+        field_DS, success, _ = self.run_transform(["tag"], "tag", tag)[0]
+        self.assertTrue(success)
+        self.assertEqual(field_DS.attrs["merra2_days"], "20200617,20200618")
+        self.assertEqual(field_DS.attrs["merra2_slp_md5"], "a,b")
+        self.assertNotIn("_merra2_ib_applied", field_DS.attrs)
+        self.assertNotIn("unrelated_source_attr", field_DS.attrs)
+
 
 if __name__ == "__main__":
     unittest.main()
